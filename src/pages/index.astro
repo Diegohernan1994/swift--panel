@@ -154,8 +154,8 @@
             <button type="button" class="tab-link" data-tab="team">
               <span data-i18n="nav_team">Team &amp; Settings</span>
             </button>
-            <button type="button" class="tab-link" data-tab="clients" hidden>
-              <span data-i18n="nav_clients">Clients &amp; Rules</span>
+            <button type="button" class="tab-link" data-tab="clients">
+              <span data-i18n="nav_clients">Clients</span>
             </button>
             <button type="button" class="tab-link" id="nav-outbox-btn" data-tab="outbox">
               <span data-i18n="nav_outbox">Emails &amp; Digest</span>
@@ -390,16 +390,16 @@
           </div>
         </section>
 
-        <!-- TAB 6: CLIENTS & AI RULES (CLEAN SUB-TABS) -->
+        <!-- TAB 6: CLIENTS (AI RULES HIDDEN) -->
         <section id="tab-clients" class="tab-pane" hidden>
           <div class="subtabs-row">
             <div class="subtabs" id="clients-subtabs">
               <button type="button" class="subtab-btn active" data-csub="list" data-i18n="clients_tab_list">Clients</button>
-              <button type="button" class="subtab-btn" data-csub="rules" data-i18n="clients_tab_rules">AI Rules</button>
+              <button type="button" class="subtab-btn" data-csub="rules" data-i18n="clients_tab_rules" hidden>AI Rules</button>
             </div>
             <div style="display:flex;gap:.5rem">
-              <button type="button" id="btn-new-client" class="btn small" data-i18n="add_client_btn">New Client</button>
-              <button type="button" id="btn-new-memory" class="btn small primary" data-i18n="add_memory_btn">New Rule</button>
+              <button type="button" id="btn-new-client" class="btn small primary" data-i18n="add_client_btn">New Client</button>
+              <button type="button" id="btn-new-memory" class="btn small" data-i18n="add_memory_btn" hidden>New Rule</button>
             </div>
           </div>
 
