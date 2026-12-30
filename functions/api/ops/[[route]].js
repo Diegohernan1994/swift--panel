@@ -669,14 +669,13 @@ export async function onRequest(context) {
         .catch(() => {});
     }
 
-    // Notify mentioned teammates, everyone on #announcements, or the DM recipient
-    const recipients = new Set(mentions);
-    if (channel === 'announcements') {
-      for (const id of TEAM_IDS) {
-        if (id !== session.id) recipients.add(id);
-      }
-    }
+    // WhatsApp-style: notify all other teammates on every General Chat message (Push + In-App always; Email on DMs, #announcements, or @mentions)
+    const recipients = dmPair
+      ? new Set(mentions)
+      : new Set(TEAM_IDS.filter((id) => id !== session.id));
     for (const recId of recipients) {
+      const isDirectMention = mentions.includes(recId);
+      const shouldEmail = Boolean(dmPair || channel === 'announcements' || isDirectMention);
       await createNotificationAndDeliver(db, env, request.url, {
         recipientId: recId,
         senderId: session.id,
@@ -687,15 +686,19 @@ export async function onRequest(context) {
           ? `Private message from ${session.full_name}`
           : channel === 'announcements'
           ? `New Agency Announcement from ${session.full_name} (#announcements)`
-          : `${session.full_name} mentioned you in General Chat (#${channel})`,
+          : isDirectMention
+          ? `${session.full_name} mentioned you in General Chat (#${channel})`
+          : `${session.full_name} in General Chat (#${channel})`,
         titleEs: dmPair
           ? `Mensaje privado de ${session.full_name}`
           : channel === 'announcements'
           ? `Nuevo anuncio de agencia de ${session.full_name} (#announcements)`
-          : `${session.full_name} te mencionó en el Chat General (#${channel})`,
+          : isDirectMention
+          ? `${session.full_name} te mencionó en el Chat General (#${channel})`
+          : `${session.full_name} en Chat General (#${channel})`,
         bodyEn: bilingual.body_en.slice(0, 280),
         bodyEs: bilingual.body_es.slice(0, 280),
-        sendEmail: true,
+        sendEmail: shouldEmail,
       });
     }
 
