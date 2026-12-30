@@ -276,6 +276,7 @@ async function loadWorkspace() {
   populateFiltersAndSelects();
   applyTranslations();
   updateLiveClock();
+  syncWebPushIfGranted();
   renderStatsAndBadges();
   renderActivities();
   renderGeneralChat();
@@ -1715,6 +1716,23 @@ async function initServiceWorkerAndPush() {
     if ('Notification' in window && Notification.permission === 'granted') {
       $('btn-enable-push').textContent = t('btn_push_ready');
     }
+  } catch {}
+}
+
+async function syncWebPushIfGranted() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!state.swReg || !state.vapidPublicKey || !('PushManager' in window)) return;
+  const btn = $('btn-enable-push');
+  if (btn) btn.textContent = t('btn_push_ready');
+  try {
+    const existing = await state.swReg.pushManager.getSubscription();
+    const sub =
+      existing ||
+      (await state.swReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
+      }));
+    await api('/api/ops/push/subscribe', { method: 'POST', body: sub.toJSON() });
   } catch {}
 }
 
