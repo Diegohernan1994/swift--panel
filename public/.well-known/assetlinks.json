@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.swiftadsolutions.ops",
+      "sha256_cert_fingerprints": [
+        "0D:B7:49:FB:6F:A8:EE:83:DC:F5:F1:60:61:D4:63:BF:BA:15:B8:50:1B:EE:71:D6:B7:3A:22:F3:26:99:32:1C"
+      ]
+    }
+  }
+]
