@@ -1017,47 +1017,147 @@ function renderGeneralChat() {
 }
 
 
-function renderAgentView() {
-  const chipsEl = $('agent-chips');
-  const prompts =
-    state.me.role === 'admin'
-      ? state.lang === 'en'
+function shortClip(text, max = 30) {
+  const s = String(text || '').trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
+}
+
+function buildDynamicPromptChips() {
+  const isEn = state.lang === 'en';
+  const me = state.me;
+  const nowMs = Date.now();
+  const recentMs = 48 * 3600 * 1000;
+  const isRecent = (iso) => {
+    if (!iso) return false;
+    const t = new Date(iso).getTime();
+    return Number.isFinite(t) && nowMs - t <= recentMs;
+  };
+
+  const chips = [];
+  const seen = new Set();
+  const pushChip = (label, prompt) => {
+    const key = label.toLowerCase();
+    if (!label || seen.has(key) || chips.length >= 6) return;
+    seen.add(key);
+    chips.push({ label, prompt });
+  };
+
+  // 1. Live deliverables awaiting Seda's review
+  if (me.role === 'admin') {
+    const inRev = state.activities.filter((a) => a.status === 'in_review');
+    if (inRev.length) {
+      const top = inRev[0];
+      const tTitle = shortClip(getDisplayTitle(top), 28);
+      const who = memberName(top.assignee_id);
+      pushChip(
+        isEn ? `Approve "${tTitle}" (${who})` : `Revisar "${tTitle}" (${who})`,
+        isEn ? `Show me details of "${top.title}" so I can review or approve it` : `Mostrame detalles de "${top.title}" para revisar o aprobar`
+      );
+    }
+  }
+
+  // 2. Activities waiting specifically on this user (consultations)
+  const waitingOnMe = state.activities.filter((a) => a.waiting_on_id === me.id && a.status !== 'done');
+  if (waitingOnMe.length) {
+    const top = waitingOnMe[0];
+    pushChip(
+      isEn ? `Reply on ${top.client_name}` : `Responder en ${top.client_name}`,
+      isEn ? `What is blocking "${top.title}" and what do they need from me?` : `¿Qué consulta está pendiente en "${top.title}" y qué necesitan de mí?`
+    );
+  }
+
+  // 3. Unread notifications count
+  if (state.unreadCount > 0) {
+    pushChip(
+      isEn
+        ? `Check ${state.unreadCount} unread alert${state.unreadCount > 1 ? 's' : ''}`
+        : `Ver ${state.unreadCount} notificación${state.unreadCount > 1 ? 'es' : ''} nueva${state.unreadCount > 1 ? 's' : ''}`,
+      isEn ? 'Do I have unread notifications?' : '¿Qué notificaciones sin leer tengo?'
+    );
+  }
+
+  // 4. Unread General Chat messages OR recent chat activity
+  const recentChatMsgs = (state.generalChatMessages || []).filter((m) => isRecent(m.created_at));
+  if (state.unreadChatCount > 0) {
+    pushChip(
+      isEn
+        ? `Catch up on ${state.unreadChatCount} chat msg${state.unreadChatCount > 1 ? 's' : ''}`
+        : `Resumir ${state.unreadChatCount} msg nuevos del chat`,
+      isEn ? 'Summarize the latest messages in General Chat' : '¿Qué dijeron en el chat general recientemente?'
+    );
+  } else if (recentChatMsgs.length > 0) {
+    const last = recentChatMsgs[recentChatMsgs.length - 1];
+    pushChip(
+      isEn ? `Latest in #${last.channel} (${last.author_name})` : `Último en #${last.channel} (${last.author_name})`,
+      isEn ? 'Summarize the latest messages in General Chat' : '¿Qué dijeron en el chat general?'
+    );
+  }
+
+  // 5. Recent completed / approved activity (last 48h)
+  const recentDone = state.activities.find((a) => a.status === 'done' && isRecent(a.completed_at || a.updated_at));
+  if (recentDone) {
+    const tTitle = shortClip(getDisplayTitle(recentDone), 24);
+    pushChip(
+      isEn ? `Completed: "${tTitle}"` : `Terminado: "${tTitle}"`,
+      isEn ? 'Who approved or completed work recently?' : '¿Quién aprobó o terminó algo en las últimas horas?'
+    );
+  }
+
+  // 6. Active urgent/high task for quick follow-up or review submission
+  const activeUrgent = state.activities.find(
+    (a) => (a.status === 'in_progress' || a.status === 'todo') && (a.priority === 'urgent' || a.priority === 'high')
+  );
+  if (activeUrgent) {
+    const tTitle = shortClip(getDisplayTitle(activeUrgent), 24);
+    if (me.role === 'admin') {
+      pushChip(
+        isEn ? `Status of "${tTitle}"` : `Estado: "${tTitle}"`,
+        isEn ? `How is "${activeUrgent.title}" going with ${memberName(activeUrgent.assignee_id)}?` : `¿Cómo va "${activeUrgent.title}" con ${memberName(activeUrgent.assignee_id)}?`
+      );
+    } else if (activeUrgent.assignee_id === me.id) {
+      pushChip(
+        isEn ? `Submit "${tTitle}" for review` : `Enviar "${tTitle}" a revisión`,
+        isEn ? `Submit "${activeUrgent.title}" to Seda for review` : `Avisale a Seda que "${activeUrgent.title}" está listo para revisión`
+      );
+    }
+  }
+
+  // 7. Role-appropriate evergreen fallbacks to keep row balanced
+  const fallbacks =
+    me.role === 'admin'
+      ? isEn
         ? [
-            'What is everyone working on right now?',
-            'Who approved or completed work recently?',
-            'What is awaiting my approval?',
-            'Who is blocked or waiting on someone?',
-            'Summarize the latest messages in General Chat',
-            'Assign Gabriel 2 Yelp promo flyers for Swift due tomorrow high priority',
+            { label: 'Team workload now', prompt: 'What is everyone working on right now?' },
+            { label: 'Blocked tasks', prompt: 'Who is blocked or waiting on someone?' },
+            { label: 'Assign a new task', prompt: 'Assign a new task to ' },
           ]
         : [
-            '¿En qué está trabajando cada uno ahora?',
-            '¿Quién aprobó o terminó algo?',
-            '¿Qué está esperando mi aprobación?',
-            '¿Quién está bloqueado o en consulta?',
-            '¿Qué dijeron en el chat general?',
-            'Asignale a Gabriel 2 flyers para Swift para mañana',
+            { label: 'Carga actual del equipo', prompt: '¿En qué está trabajando cada uno ahora?' },
+            { label: 'Tareas en consulta', prompt: '¿Quién está bloqueado o en consulta?' },
+            { label: 'Asignar nueva tarea', prompt: 'Asignale una nueva tarea a ' },
           ]
-      : state.lang === 'en'
+      : isEn
       ? [
-          'What tasks do I have pending today?',
-          'Who approved or completed work?',
-          'Do I have unread notifications?',
-          'Who is waiting on my reply?',
-          'Ask Giuliano to confirm the UTM parameters for Exodus',
-          'Submit my active task to Seda for review',
+          { label: 'My pending tasks', prompt: 'What tasks do I have pending today?' },
+          { label: 'Recent approvals', prompt: 'Who approved or completed work recently?' },
+          { label: 'Create or consult', prompt: 'Ask a teammate about ' },
         ]
       : [
-          '¿Qué tengo pendiente hoy?',
-          '¿Quién aprobó o terminó algo?',
-          '¿Tengo notificaciones sin leer?',
-          '¿Qué dijeron en el chat general?',
-          'Preguntale a Giuliano qué UTM lleva Exodus',
-          'Avisale a Seda que terminé para revisión',
+          { label: '¿Qué tengo pendiente hoy?', prompt: '¿Qué tengo pendiente hoy?' },
+          { label: '¿Quién aprobó algo?', prompt: '¿Quién aprobó o terminó algo?' },
+          { label: 'Consultar a un compañero', prompt: 'Preguntale a ' },
         ];
 
-  chipsEl.innerHTML = prompts
-    .map((p) => `<button type="button" class="chip-btn" data-chip="${esc(p)}">${esc(p)}</button>`)
+  for (const fb of fallbacks) pushChip(fb.label, fb.prompt);
+  return chips;
+}
+
+function renderAgentView() {
+  const chipsEl = $('agent-chips');
+  const chips = buildDynamicPromptChips();
+
+  chipsEl.innerHTML = chips
+    .map((c) => `<button type="button" class="chip-btn" data-chip="${esc(c.prompt)}">${esc(c.label)}</button>`)
     .join('');
   chipsEl.querySelectorAll('[data-chip]').forEach((btn) => {
     btn.addEventListener('click', () => {
