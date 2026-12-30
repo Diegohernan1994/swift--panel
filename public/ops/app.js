@@ -1676,12 +1676,17 @@ async function initServiceWorkerAndPush() {
 
 async function enableWebPushAlerts() {
   if (!('Notification' in window)) {
-    toast('Browser does not support native notifications.');
+    toast(state.lang === 'en' ? 'Browser does not support native notifications.' : 'Este navegador no soporta notificaciones nativas.');
     return;
   }
-  const perm = await Notification.requestPermission();
+  const perm =
+    Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (perm !== 'granted') {
-    toast('Notification permission was not granted.');
+    toast(
+      state.lang === 'en'
+        ? 'Notifications blocked by browser/Android settings. Check Android Settings → Apps → Chrome → Notifications.'
+        : 'Notificaciones bloqueadas en Android/Chrome. Revisá Ajustes del teléfono → Apps → Chrome → Notificaciones.'
+    );
     return;
   }
   $('btn-enable-push').textContent = t('btn_push_ready');
@@ -1692,7 +1697,9 @@ async function enableWebPushAlerts() {
         applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
       });
       await api('/api/ops/push/subscribe', { method: 'POST', body: sub.toJSON() });
-    } catch {}
+    } catch (err) {
+      toast(`Push subscribe error: ${err?.message || err}`);
+    }
   }
   if (state.swReg?.active) {
     state.swReg.active.postMessage({
