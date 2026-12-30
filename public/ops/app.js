@@ -1252,7 +1252,27 @@ function buildDynamicPromptChips() {
   return chips;
 }
 
-function renderAgentView() {
+function scrollAgentToLatest({ smooth = false } = {}) {
+  const log = $('agent-chat-log');
+  if (!log || log.hidden) return;
+  requestAnimationFrame(() => {
+    const msgs = log.querySelectorAll('.chat-msg');
+    const last = msgs[msgs.length - 1];
+    if (!last) return;
+    // Scroll inner container so the start of the latest reply is cleanly visible
+    if (last.offsetHeight > log.clientHeight * 0.68) {
+      log.scrollTo({ top: Math.max(0, last.offsetTop - 10), behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      log.scrollTo({ top: log.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    }
+    // On mobile, ensure the reply area itself is inside the viewport
+    if (window.innerWidth <= 760) {
+      last.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: last.offsetHeight > window.innerHeight * 0.5 ? 'start' : 'nearest' });
+    }
+  });
+}
+
+function renderAgentView({ scrollSmooth = false } = {}) {
   const chipsEl = $('agent-chips');
   const chips = buildDynamicPromptChips();
 
@@ -1340,7 +1360,7 @@ function renderAgentView() {
     })
     .join('');
 
-  log.scrollTop = log.scrollHeight;
+  scrollAgentToLatest({ smooth: scrollSmooth });
 
   log.querySelectorAll('[data-prop-id]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1808,16 +1828,30 @@ function bindEvents() {
 
   $('btn-enable-push').addEventListener('click', enableWebPushAlerts);
 
+  const installBtn = $('btn-install-pwa');
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (installBtn) {
+    installBtn.hidden = Boolean(isStandalone);
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    $('btn-install-pwa').hidden = false;
+    if (installBtn) installBtn.hidden = false;
   });
-  $('btn-install-pwa').addEventListener('click', async () => {
-    if (!state.deferredInstallPrompt) return;
-    state.deferredInstallPrompt.prompt();
+  window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
-    $('btn-install-pwa').hidden = true;
+    if (installBtn) installBtn.hidden = true;
+    toast(state.lang === 'en' ? 'App installed!' : '¡App instalada!');
+  });
+  installBtn?.addEventListener('click', async () => {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      state.deferredInstallPrompt = null;
+      return;
+    }
+    window.alert(t('install_help_msg'));
   });
 
   $('btn-view-kanban').addEventListener('click', () => {
@@ -2133,7 +2167,7 @@ function bindEvents() {
         body: { prompt, lang: state.lang, file_ids: fileIds },
       });
       state.agentMessages.push(res.user_message, res.assistant_message);
-      renderAgentView();
+      renderAgentView({ scrollSmooth: true });
     } catch (err) {
       toast(err.message);
     }

@@ -1499,3 +1499,135 @@ button { cursor: pointer; }
   font-size: .83rem;
   max-width: 340px;
 }
+
+/* Mobile Full-Width & Zero-Clutter Layout */
+@media (max-width: 760px) {
+  .top-header-inner {
+    padding: .55rem .75rem;
+    gap: .5rem;
+  }
+  .brand-cluster {
+    gap: .5rem;
+    flex-wrap: nowrap;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .brand-divider { display: none; }
+  .scope-label {
+    font-size: .68rem;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .clock-text {
+    font-size: .66rem;
+    text-align: right;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .header-actions {
+    width: 100%;
+    justify-content: flex-start;
+    gap: .4rem;
+    flex-wrap: wrap;
+  }
+  .primary-tabs-inner {
+    padding: 0 .75rem;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tabs-nav { gap: 1.05rem; }
+  .tab-link {
+    padding: .72rem .05rem;
+    font-size: .83rem;
+  }
+
+  /* Full width edge-to-edge for AI Agent and Chat */
+  .content-wrap {
+    max-width: 100%;
+    padding: 0;
+  }
+  #tab-activities,
+  #tab-notifications,
+  #tab-team,
+  #tab-clients,
+  #tab-outbox {
+    padding: .9rem .75rem 2.25rem;
+  }
+
+  .ind-agent-stage {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    min-height: calc(100dvh - 150px);
+    height: calc(100dvh - 150px);
+    box-shadow: none;
+  }
+  .ind-stage-top {
+    padding: .65rem .8rem;
+    gap: .5rem;
+    flex-wrap: nowrap;
+  }
+  .ind-stage-id {
+    min-width: 0;
+    gap: .45rem;
+  }
+  .ind-stage-id strong {
+    font-size: .86rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ind-stage-badge {
+    font-size: .66rem;
+    padding: .16rem .45rem;
+    white-space: nowrap;
+  }
+  .ind-ghost-btn {
+    padding: .34rem .62rem;
+    font-size: .72rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ind-stage-body {
+    padding: .65rem .55rem .4rem;
+    min-height: 0;
+    justify-content: flex-start;
+  }
+  .ind-chat-log {
+    max-height: none;
+    flex: 1;
+    width: 100%;
+    padding: .25rem .2rem .8rem;
+    gap: .65rem;
+  }
+  .ind-chat-log .chat-msg {
+    max-width: 92%;
+    font-size: .9rem;
+    padding: .7rem .88rem;
+  }
+  .ind-composer-shell {
+    width: 100%;
+    padding: .4rem .6rem calc(.65rem + env(safe-area-inset-bottom));
+  }
+  #agent-chips {
+    display: none !important;
+  }
+
+  .wa-card {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    height: calc(100dvh - 150px);
+    min-height: 0;
+    max-height: none;
+  }
+  .wa-top-bar { padding: .6rem .75rem; }
+  .wa-controls-row { padding: .45rem .75rem; }
+  .wa-feed { padding: .75rem .55rem; }
+  .wa-bubble { max-width: 90%; }
+  .wa-composer-wrap {
+    padding: .5rem .6rem calc(.65rem + env(safe-area-inset-bottom));
+  }
+  .wa-filter-input { width: 100%; }
+}
