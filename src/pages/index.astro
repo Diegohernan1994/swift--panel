@@ -686,6 +686,67 @@
       </div>
     </div>
 
+    <!-- MODAL: NEW CLIENT -->
+    <div id="modal-new-client" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="add_client_btn">New Client</h3>
+          <button type="button" class="close-x" data-close="modal-new-client">×</button>
+        </div>
+        <form id="form-new-client" style="display:flex;flex-direction:column;gap:.85rem">
+          <div class="field">
+            <label data-i18n="cli_name_label">Client / Brand Name</label>
+            <input id="nc-name" required placeholder="e.g. Pacific Remodeling" />
+          </div>
+          <div class="field">
+            <label data-i18n="cli_domain_label">Domain (Optional)</label>
+            <input id="nc-domain" placeholder="e.g. pacificremodeling.com" />
+          </div>
+          <div class="field">
+            <label data-i18n="cli_notes_label">Key Notes</label>
+            <textarea id="nc-notes" rows="3" placeholder="Services, hosting, CRM notes..."></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:.55rem">
+            <button type="button" class="btn" data-close="modal-new-client" data-i18n="btn_cancel">Cancel</button>
+            <button type="submit" class="btn primary" data-i18n="save_btn">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: NEW AI CLIENT RULE (SHARED MEMORY) -->
+    <div id="modal-new-memory" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="mem_modal_title">New AI Client Rule</h3>
+          <button type="button" class="close-x" data-close="modal-new-memory">×</button>
+        </div>
+        <form id="form-new-memory" style="display:flex;flex-direction:column;gap:.85rem">
+          <div class="field">
+            <label data-i18n="field_client">Client</label>
+            <select id="nm-client" required></select>
+          </div>
+          <div class="field">
+            <label data-i18n="mem_cat_label">Category</label>
+            <select id="nm-category">
+              <option value="brand">Brand / Design</option>
+              <option value="infra">Web / Tech</option>
+              <option value="ads">Ads / CRM</option>
+              <option value="rule">General Rule</option>
+            </select>
+          </div>
+          <div class="field">
+            <label data-i18n="mem_fact_label">Permanent Rule for All 4 AI Agents</label>
+            <textarea id="nm-fact" rows="4" required data-i18n-ph="mem_fact_ph" placeholder="e.g. Always use real architectural photography; no neon or 3D icons."></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:.55rem">
+            <button type="button" class="btn" data-close="modal-new-memory" data-i18n="btn_cancel">Cancel</button>
+            <button type="submit" class="btn primary" data-i18n="save_btn">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div id="toast-stack" class="toast-stack"></div>
     <script type="module" src="/ops/app.js"></script>
   </body>

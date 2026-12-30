@@ -1986,29 +1986,58 @@ function bindEvents() {
     }
   });
 
-  $('btn-new-client').addEventListener('click', async () => {
-    const name = window.prompt(state.lang === 'en' ? 'Client / Brand Name:' : 'Nombre del Cliente / Marca:');
-    if (!name) return;
-    const domain = window.prompt(state.lang === 'en' ? 'Domain (optional):' : 'Dominio web (opcional):', '') || '';
-    const notes = window.prompt(state.lang === 'en' ? 'Key notes:' : 'Notas clave:', '') || '';
-    await api('/api/ops/clients', { method: 'POST', body: { name, domain, notes } });
-    await loadWorkspace();
-    switchTab('clients');
+  $('btn-new-client').addEventListener('click', () => {
+    $('form-new-client').reset();
+    $('modal-new-client').hidden = false;
   });
 
-  $('btn-new-memory').addEventListener('click', async () => {
-    const clientNames = state.clients.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-    const pick = window.prompt(`Select client number:\n${clientNames}`, '1');
-    const client = state.clients[Math.max(0, (Number(pick) || 1) - 1)] || state.clients[0];
-    const fact = window.prompt(
-      state.lang === 'en'
-        ? `Permanent rule for ${client.name}:`
-        : `Regla permanente para ${client.name}:`
-    );
-    if (!fact) return;
-    await api('/api/ops/memories', { method: 'POST', body: { client_id: client.id, fact } });
-    await loadWorkspace();
-    switchTab('clients');
+  $('form-new-client').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('/api/ops/clients', {
+        method: 'POST',
+        body: {
+          name: $('nc-name').value.trim(),
+          domain: $('nc-domain').value.trim(),
+          notes: $('nc-notes').value.trim(),
+        },
+      });
+      $('modal-new-client').hidden = true;
+      toast(state.lang === 'en' ? 'Client saved' : 'Cliente guardado');
+      await loadWorkspace();
+      switchTab('clients');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('btn-new-memory').addEventListener('click', () => {
+    $('nm-client').innerHTML = state.clients
+      .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
+      .join('');
+    $('form-new-memory').reset();
+    $('modal-new-memory').hidden = false;
+  });
+
+  $('form-new-memory').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('/api/ops/memories', {
+        method: 'POST',
+        body: {
+          client_id: $('nm-client').value,
+          category: $('nm-category').value,
+          fact: $('nm-fact').value.trim(),
+        },
+      });
+      $('modal-new-memory').hidden = true;
+      toast(state.lang === 'en' ? 'AI rule saved for all 4 agents' : 'Regla IA guardada para los 4 agentes');
+      await loadWorkspace();
+      switchTab('clients');
+      document.querySelector('#clients-subtabs [data-csub="rules"]')?.click();
+    } catch (err) {
+      toast(err.message);
+    }
   });
 
   $('btn-run-digest').addEventListener('click', async () => {
