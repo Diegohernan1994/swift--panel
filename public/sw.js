@@ -32,8 +32,8 @@ self.addEventListener('push', (event) => {
     Promise.all([
       self.registration.showNotification(payload.title || 'Swift Command Desk', {
         body: payload.body || '',
-        icon: '/media/swift-icon-192.png',
-        badge: '/media/swift-icon-192.png',
+        icon: '/media/swift-notif-icon-192.png',
+        badge: '/media/swift-badge-96.png',
         tag: payload.id || `swift-ops-${Date.now()}`,
         data: { url: payload.url || '/', activityId: payload.activityId || '' },
       }),
@@ -47,7 +47,8 @@ self.addEventListener('message', (event) => {
   if (msg.type === 'SHOW_LOCAL_NOTIFICATION') {
     self.registration.showNotification(msg.title || 'Swift Command Desk', {
       body: msg.body || '',
-      icon: '/media/cropped-swift-512-192x192.jpg',
+      icon: '/media/swift-notif-icon-192.png',
+      badge: '/media/swift-badge-96.png',
       tag: msg.tag || `swift-local-${Date.now()}`,
       data: { url: msg.url || '/', activityId: msg.activityId || '' },
     });
