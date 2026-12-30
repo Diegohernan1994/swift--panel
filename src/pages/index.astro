@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/media/swift-icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest?v=20261230c" />
     <link rel="preload" href="/fonts/league-spartan.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/ops/styles.css?v=20261230e" />
+    <link rel="stylesheet" href="/ops/styles.css?v=20261230g" />
     <script is:inline>
       window.__deferredPwaPrompt = null;
       window.addEventListener('beforeinstallprompt', function (e) {
@@ -788,7 +788,19 @@
       </div>
     </div>
 
+    <div id="notif-float-bubble" class="notif-float-bubble" hidden>
+      <button type="button" id="notif-float-open" class="notif-float-main">
+        <span class="notif-float-dot" aria-hidden="true"></span>
+        <span class="notif-float-text">
+          <strong id="notif-float-title">New notification</strong>
+          <span id="notif-float-sub">Tap to view</span>
+        </span>
+        <span id="notif-float-count" class="notif-float-pill">1</span>
+      </button>
+      <button type="button" id="notif-float-close" class="notif-float-close" aria-label="Dismiss">×</button>
+    </div>
+
     <div id="toast-stack" class="toast-stack"></div>
-    <script type="module" src="/ops/app.js?v=20261230f"></script>
+    <script type="module" src="/ops/app.js?v=20261230g"></script>
   </body>
 </html>

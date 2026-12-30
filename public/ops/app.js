@@ -35,6 +35,7 @@ const state = {
   stagedNewActFiles: [],
   stagedThreadFiles: [],
   lastNotifPollIso: '',
+  dismissedBubbleKey: '',
   swReg: null,
   deferredInstallPrompt: null,
 };
@@ -380,6 +381,49 @@ function renderStatsAndBadges() {
       badgeChat.textContent = state.unreadChatCount;
     } else {
       badgeChat.hidden = true;
+    }
+  }
+
+  // OS App Icon Badge ("burbuja" en ícono de barra de tareas / celular)
+  const totalUnread = (state.unreadCount || 0) + (state.activeTab === 'chat' ? 0 : state.unreadChatCount || 0);
+  if (typeof navigator.setAppBadge === 'function') {
+    if (totalUnread > 0) navigator.setAppBadge(totalUnread).catch(() => {});
+    else navigator.clearAppBadge?.().catch(() => {});
+  }
+
+  // Floating In-App Notification Bubble
+  const floatEl = $('notif-float-bubble');
+  if (floatEl) {
+    const showChatOnly = state.unreadCount === 0 && state.unreadChatCount > 0 && state.activeTab !== 'chat';
+    const showNotifs = state.unreadCount > 0 && state.activeTab !== 'notifications';
+    const bubbleKey = `${state.unreadCount}:${state.unreadChatCount}:${state.notifications[0]?.id || ''}`;
+    if ((showNotifs || showChatOnly) && state.dismissedBubbleKey !== bubbleKey) {
+      const latestUnread = state.notifications.find((n) => !n.read_at);
+      const titleEl = $('notif-float-title');
+      const subEl = $('notif-float-sub');
+      const cntEl = $('notif-float-count');
+      if (showChatOnly) {
+        if (titleEl) titleEl.textContent = state.lang === 'en' ? 'New chat message' : 'Nuevo mensaje en Chat';
+        if (subEl) subEl.textContent = state.lang === 'en' ? 'Tap to open Chat' : 'Tocá para abrir Chat';
+        if (cntEl) cntEl.textContent = state.unreadChatCount;
+        floatEl.dataset.target = 'chat';
+      } else {
+        const tStr = latestUnread
+          ? state.lang === 'en'
+            ? latestUnread.title_en
+            : latestUnread.title_es
+          : state.lang === 'en'
+          ? 'Unread notifications'
+          : 'Notificaciones sin leer';
+        if (titleEl) titleEl.textContent = tStr;
+        if (subEl) subEl.textContent = state.lang === 'en' ? 'Tap to review' : 'Tocá para revisar';
+        if (cntEl) cntEl.textContent = state.unreadCount;
+        floatEl.dataset.target = latestUnread?.activity_id ? `act:${latestUnread.activity_id}` : 'notifications';
+      }
+      floatEl.dataset.key = bubbleKey;
+      floatEl.hidden = false;
+    } else {
+      floatEl.hidden = true;
     }
   }
 }
@@ -2495,6 +2539,23 @@ function bindEvents() {
       toast(err.message);
     }
   });
+  $('notif-float-open')?.addEventListener('click', () => {
+    const floatEl = $('notif-float-bubble');
+    const target = floatEl?.dataset.target || 'notifications';
+    if (floatEl?.dataset.key) state.dismissedBubbleKey = floatEl.dataset.key;
+    if (floatEl) floatEl.hidden = true;
+    if (target.startsWith('act:')) {
+      openActivityModal(target.slice(4));
+    } else {
+      switchTab(target);
+    }
+  });
+  $('notif-float-close')?.addEventListener('click', () => {
+    const floatEl = $('notif-float-bubble');
+    if (floatEl?.dataset.key) state.dismissedBubbleKey = floatEl.dataset.key;
+    if (floatEl) floatEl.hidden = true;
+  });
+
   initSwiftyMascot();
 }
 

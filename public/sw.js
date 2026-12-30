@@ -29,13 +29,16 @@ self.addEventListener('push', (event) => {
     }
   }
   event.waitUntil(
-    self.registration.showNotification(payload.title || 'Swift Command Desk', {
-      body: payload.body || '',
-      icon: '/media/cropped-swift-512-192x192.jpg',
-      badge: '/media/cropped-swift-512-192x192.jpg',
-      tag: payload.id || `swift-ops-${Date.now()}`,
-      data: { url: payload.url || '/', activityId: payload.activityId || '' },
-    })
+    Promise.all([
+      self.registration.showNotification(payload.title || 'Swift Command Desk', {
+        body: payload.body || '',
+        icon: '/media/swift-icon-192.png',
+        badge: '/media/swift-icon-192.png',
+        tag: payload.id || `swift-ops-${Date.now()}`,
+        data: { url: payload.url || '/', activityId: payload.activityId || '' },
+      }),
+      self.navigator?.setAppBadge ? self.navigator.setAppBadge(1).catch(() => {}) : Promise.resolve(),
+    ])
   );
 });
 
