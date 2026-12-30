@@ -1831,23 +1831,39 @@ function bindEvents() {
   const installBtn = $('btn-install-pwa');
   const isStandalone =
     window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (window.__deferredPwaPrompt) {
+    state.deferredInstallPrompt = window.__deferredPwaPrompt;
+  }
   if (installBtn) {
     installBtn.hidden = Boolean(isStandalone);
   }
 
+  window.addEventListener('swift:pwa-ready', () => {
+    if (window.__deferredPwaPrompt) {
+      state.deferredInstallPrompt = window.__deferredPwaPrompt;
+      if (installBtn) installBtn.hidden = false;
+    }
+  });
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
+    window.__deferredPwaPrompt = e;
     state.deferredInstallPrompt = e;
     if (installBtn) installBtn.hidden = false;
   });
   window.addEventListener('appinstalled', () => {
+    window.__deferredPwaPrompt = null;
     state.deferredInstallPrompt = null;
     if (installBtn) installBtn.hidden = true;
     toast(state.lang === 'en' ? 'App installed!' : '¡App instalada!');
   });
   installBtn?.addEventListener('click', async () => {
-    if (state.deferredInstallPrompt) {
-      state.deferredInstallPrompt.prompt();
+    const promptEvt = state.deferredInstallPrompt || window.__deferredPwaPrompt;
+    if (promptEvt) {
+      try {
+        await promptEvt.prompt();
+        await promptEvt.userChoice;
+      } catch {}
+      window.__deferredPwaPrompt = null;
       state.deferredInstallPrompt = null;
       return;
     }
