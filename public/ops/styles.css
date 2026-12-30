@@ -1618,38 +1618,41 @@ button { cursor: pointer; }
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
-    height: calc(100dvh - 150px);
+    height: calc(100dvh - 138px);
     min-height: 0;
     max-height: none;
   }
   .wa-top-bar {
-    padding: .48rem .75rem;
-    gap: .5rem;
+    padding: .36rem .65rem;
+    gap: .45rem;
     flex-wrap: nowrap;
   }
   .wa-group-id {
     min-width: 0;
-    gap: .55rem;
+    gap: .45rem;
   }
   .wa-group-circle {
-    width: 30px;
-    height: 30px;
-    font-size: .74rem;
+    width: 28px;
+    height: 28px;
+    font-size: .7rem;
     flex-shrink: 0;
   }
   .wa-group-id h3 {
-    font-size: .88rem;
+    font-size: .84rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   #gchat-reads-strip,
   .wa-filter-input,
-  #wa-team-presence {
+  #wa-team-presence,
+  .wa-enc-chip,
+  .wa-bubble-actions,
+  .wa-mention-pill {
     display: none !important;
   }
   .wa-controls-row {
-    padding: .42rem .65rem;
+    padding: .34rem .55rem;
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -1664,27 +1667,27 @@ button { cursor: pointer; }
   .wa-dm-tabs {
     flex-wrap: nowrap;
     flex-shrink: 0;
+    gap: .25rem;
   }
   .wa-ch-tab,
   .wa-dm-tab {
     white-space: nowrap;
     flex-shrink: 0;
+    font-size: .74rem;
+    padding: .22rem .55rem;
   }
-  .wa-feed { padding: .7rem .55rem; }
-  .wa-bubble { max-width: 90%; }
+  .wa-dm-tab { padding: .2rem .52rem .2rem .26rem; }
+  .wa-feed { padding: .55rem .5rem; gap: .42rem; }
+  .wa-bubble { max-width: 90%; padding: .48rem .65rem; }
   .wa-composer-wrap {
-    padding: .45rem .6rem calc(.6rem + env(safe-area-inset-bottom));
+    padding: .38rem .55rem calc(.5rem + env(safe-area-inset-bottom));
   }
   .wa-quick-bar {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    margin-bottom: .4rem;
+    margin-bottom: .32rem;
   }
-  .wa-quick-bar > * { flex-shrink: 0; }
   .wa-pill-textarea {
-    padding: .45rem .85rem;
+    padding: .42rem .8rem;
     font-size: .88rem;
     min-height: 36px;
     height: 36px;
