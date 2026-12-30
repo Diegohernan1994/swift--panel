@@ -1,18 +1,38 @@
 {
+  "id": "/",
   "name": "Swift Command Desk",
   "short_name": "Swift Ops",
   "description": "Internal Agency Operations Hub — Seda, Gabriel, Giuliano & Diego",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0d0d11",
   "theme_color": "#7436bb",
   "icons": [
     {
-      "src": "/media/cropped-swift-512-192x192.jpg",
+      "src": "/media/swift-icon-192.png",
       "sizes": "192x192",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/media/swift-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/media/swift-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/media/swift-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/media/swift.svg",
