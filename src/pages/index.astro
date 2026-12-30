@@ -9,9 +9,10 @@
     <meta name="theme-color" content="#6d31b5" />
     <title>Swift Command Desk | Internal Agency Operations</title>
     <link rel="icon" type="image/jpeg" href="/media/cropped-swift-512-192x192.jpg" />
+    <link rel="apple-touch-icon" href="/media/cropped-swift-512-192x192.jpg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preload" href="/fonts/league-spartan.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/ops/styles.css" />
+    <link rel="stylesheet" href="/ops/styles.css?v=20261230b" />
   </head>
   <body>
     <!-- Vector Icons & Mascot Sprite (Zero Emojis) -->
@@ -751,7 +752,30 @@
       </div>
     </div>
 
+    <!-- MODAL: INSTALL WEB APP (PWA) -->
+    <div id="modal-install-pwa" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="btn_install_pwa">Install App</h3>
+          <button type="button" class="close-x" data-close="modal-install-pwa">×</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:.85rem;font-size:.9rem;line-height:1.5;color:var(--text)">
+          <div style="padding:.85rem 1rem;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
+            <strong style="display:block;margin-bottom:.25rem">Android (Chrome)</strong>
+            <span style="color:var(--muted)" id="install-pwa-android-text">Tap the ⋮ menu in Chrome → "Install app" or "Add to Home screen".</span>
+          </div>
+          <div style="padding:.85rem 1rem;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
+            <strong style="display:block;margin-bottom:.25rem">iPhone (Safari)</strong>
+            <span style="color:var(--muted)" id="install-pwa-ios-text">Tap Share → "Add to Home Screen".</span>
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button type="button" class="btn primary" data-close="modal-install-pwa">OK</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="toast-stack" class="toast-stack"></div>
-    <script type="module" src="/ops/app.js"></script>
+    <script type="module" src="/ops/app.js?v=20261230b"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { I18N } from './i18n.js';
+import { I18N } from './i18n.js?v=20261230b';
 
 const state = {
   lang: 'en',
@@ -1851,7 +1851,22 @@ function bindEvents() {
       state.deferredInstallPrompt = null;
       return;
     }
-    window.alert(t('install_help_msg'));
+    const androidEl = $('install-pwa-android-text');
+    const iosEl = $('install-pwa-ios-text');
+    if (androidEl) {
+      androidEl.textContent =
+        state.lang === 'en'
+          ? 'Tap the ⋮ menu in the top-right corner of Chrome → "Install app" or "Add to Home screen".'
+          : 'Tocá el menú ⋮ arriba a la derecha en Chrome → "Instalar app" o "Agregar a pantalla principal".';
+    }
+    if (iosEl) {
+      iosEl.textContent =
+        state.lang === 'en'
+          ? 'Tap the Share button in Safari → "Add to Home Screen".'
+          : 'Tocá el botón Compartir en Safari → "Agregar a inicio".';
+    }
+    const m = $('modal-install-pwa');
+    if (m) m.hidden = false;
   });
 
   $('btn-view-kanban').addEventListener('click', () => {
