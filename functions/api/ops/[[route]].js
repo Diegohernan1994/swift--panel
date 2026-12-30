@@ -8,6 +8,7 @@
 import { decideAgentProposal, runAgentTurn, translateBilingualPair, translateTextSmart } from '../_ops_agent.js';
 import {
   addMessageOrActionToActivity,
+  canAccessChatChannel,
   canMemberAccessActivity,
   createActivityRecord,
   createNotificationAndDeliver,
@@ -15,6 +16,7 @@ import {
   ensureSeeded,
   extractMentions,
   extractSmartLinks,
+  getDmParticipants,
   hydrateActivity,
   safeJsonParse,
   TEAM_IDS,
@@ -269,6 +271,7 @@ export async function onRequest(context) {
       { results: outboxRows },
       { results: genChatRows },
       { results: genReadRows },
+      { results: dmReadRows },
     ] = await Promise.all([
       db
         .prepare(
@@ -296,8 +299,9 @@ export async function onRequest(context) {
       session.role === 'admin' || localSwitchEnabled
         ? db.prepare('SELECT * FROM email_outbox ORDER BY created_at DESC LIMIT 35').all()
         : Promise.resolve({ results: [] }),
-      db.prepare('SELECT * FROM general_chat_messages ORDER BY created_at ASC LIMIT 160').all(),
+      db.prepare('SELECT * FROM general_chat_messages ORDER BY created_at ASC LIMIT 300').all(),
       db.prepare('SELECT * FROM general_chat_reads').all(),
+      db.prepare('SELECT * FROM dm_chat_reads').all().catch(() => ({ results: [] })),
     ]);
 
     const filesByAct = new Map();
@@ -376,7 +380,51 @@ export async function onRequest(context) {
     }
     const myLastChatRead = readsMap[session.id]?.read_iso || '';
 
+    const dmReadsMap = {};
+    for (const r of dmReadRows || []) {
+      const pair = getDmParticipants(r.channel);
+      if (!pair || !pair.includes(session.id)) continue;
+      if (!dmReadsMap[r.channel]) dmReadsMap[r.channel] = {};
+      const delivIso = r.last_delivered_at || r.last_read_at || '';
+      const readIso = r.last_read_at || '';
+      dmReadsMap[r.channel][r.member_id] = {
+        delivered_iso: delivIso,
+        delivered_formatted: delivIso ? formatDualTime(delivIso) : null,
+        read_iso: readIso,
+        read_formatted: readIso ? formatDualTime(readIso) : null,
+      };
+    }
+
     const computeReceipts = (gm) => {
+      const dmPair = getDmParticipants(gm.channel);
+      if (dmPair) {
+        const peerId = dmPair.find((id) => id !== gm.author_id);
+        const peerCursor = dmReadsMap[gm.channel]?.[peerId] || {};
+        const peerGlobalDeliv = readsMap[peerId]?.delivered_iso || '';
+        const readBy = [];
+        const deliveredTo = [];
+        const pendingFor = [];
+        if (peerCursor.read_iso && peerCursor.read_iso >= gm.created_at) {
+          readBy.push({ member_id: peerId, at: peerCursor.read_formatted });
+        } else if (
+          (peerCursor.delivered_iso && peerCursor.delivered_iso >= gm.created_at) ||
+          (peerGlobalDeliv && peerGlobalDeliv >= gm.created_at)
+        ) {
+          deliveredTo.push({
+            member_id: peerId,
+            at: peerCursor.delivered_formatted || readsMap[peerId]?.delivered_formatted,
+          });
+        } else {
+          pendingFor.push({ member_id: peerId });
+        }
+        return {
+          status: readBy.length ? 'read' : deliveredTo.length ? 'delivered' : 'sent',
+          read_by: readBy,
+          delivered_to: deliveredTo,
+          pending_for: pendingFor,
+        };
+      }
+
       const others = TEAM_IDS.filter((id) => id !== gm.author_id);
       const readBy = [];
       const deliveredTo = [];
@@ -391,10 +439,6 @@ export async function onRequest(context) {
           pendingFor.push({ member_id: uid });
         }
       }
-      // WhatsApp-grade 3-tick logic:
-      // - 'read' (blue ✓✓): everyone read it, OR all mentioned recipients read it, OR at least 1 teammate read it
-      // - 'delivered' (grey ✓✓): at least 1 teammate received it on their device/desk, 0 read yet
-      // - 'sent' (grey ✓): saved on server, no other teammate's device has synced since created_at
       const mentions = safeJsonParse(gm.mentions_json, []).filter((id) => id !== gm.author_id);
       let status = 'sent';
       if (mentions.length > 0) {
@@ -413,7 +457,9 @@ export async function onRequest(context) {
       };
     };
 
-    const generalChatMessages = (genChatRows || []).map((gm) => {
+    // Strict Private DM Isolation: only return channels the authenticated member belongs to
+    const accessibleRows = (genChatRows || []).filter((gm) => canAccessChatChannel(session, gm.channel));
+    const generalChatMessages = accessibleRows.map((gm) => {
       const fIds = safeJsonParse(gm.file_ids_json, []);
       return {
         ...gm,
@@ -425,9 +471,24 @@ export async function onRequest(context) {
         created_formatted: formatDualTime(gm.created_at),
       };
     });
-    const unreadChatCount = generalChatMessages.filter(
-      (gm) => gm.author_id !== session.id && (!myLastChatRead || gm.created_at > myLastChatRead)
+
+    const unreadGeneralCount = generalChatMessages.filter(
+      (gm) =>
+        VALID_CHAT_CHANNELS.includes(gm.channel) &&
+        gm.author_id !== session.id &&
+        (!myLastChatRead || gm.created_at > myLastChatRead)
     ).length;
+
+    const dmUnreadByChannel = {};
+    for (const gm of generalChatMessages) {
+      if (!getDmParticipants(gm.channel) || gm.author_id === session.id) continue;
+      const myDmRead = dmReadsMap[gm.channel]?.[session.id]?.read_iso || '';
+      if (!myDmRead || gm.created_at > myDmRead) {
+        dmUnreadByChannel[gm.channel] = (dmUnreadByChannel[gm.channel] || 0) + 1;
+      }
+    }
+    const totalDmUnread = Object.values(dmUnreadByChannel).reduce((a, b) => a + b, 0);
+    const unreadChatCount = unreadGeneralCount + totalDmUnread;
 
     return jsonResponse(request, 200, {
       ok: true,
@@ -464,6 +525,9 @@ export async function onRequest(context) {
       generalChat: {
         messages: generalChatMessages,
         reads: readsMap,
+        dmReads: dmReadsMap,
+        unreadGeneralCount,
+        dmUnreadByChannel,
         unreadCount: unreadChatCount,
       },
       outbox: (outboxRows || []).map((o) => ({
@@ -485,24 +549,40 @@ export async function onRequest(context) {
       .bind(session.id, nowIso)
       .run()
       .catch(() => {});
-    const [{ results: unread }, myChatReadRow] = await Promise.all([
+    const [{ results: unread }, { results: chatRowsForPoll }, myChatReadRow, { results: myDmReads }] = await Promise.all([
       db
         .prepare("SELECT * FROM notifications WHERE recipient_id = ? AND read_at = '' ORDER BY created_at DESC LIMIT 20")
         .bind(session.id)
         .all(),
+      db
+        .prepare('SELECT channel, author_id, created_at FROM general_chat_messages WHERE author_id <> ?')
+        .bind(session.id)
+        .all()
+        .catch(() => ({ results: [] })),
       db.prepare('SELECT last_read_at FROM general_chat_reads WHERE member_id = ?').bind(session.id).first(),
+      db
+        .prepare('SELECT channel, last_read_at FROM dm_chat_reads WHERE member_id = ?')
+        .bind(session.id)
+        .all()
+        .catch(() => ({ results: [] })),
     ]);
     const chatCursor = myChatReadRow?.last_read_at || '';
-    const unreadChatRow = await db
-      .prepare('SELECT COUNT(*) AS c FROM general_chat_messages WHERE author_id <> ? AND created_at > ?')
-      .bind(session.id, chatCursor)
-      .first()
-      .catch(() => ({ c: 0 }));
+    const dmCursorMap = new Map((myDmReads || []).map((r) => [r.channel, r.last_read_at || '']));
+    let unreadChatCount = 0;
+    for (const row of chatRowsForPoll || []) {
+      if (!canAccessChatChannel(session, row.channel)) continue;
+      if (getDmParticipants(row.channel)) {
+        const cursor = dmCursorMap.get(row.channel) || '';
+        if (!cursor || row.created_at > cursor) unreadChatCount += 1;
+      } else if (!chatCursor || row.created_at > chatCursor) {
+        unreadChatCount += 1;
+      }
+    }
     const fresh = since ? (unread || []).filter((n) => n.created_at > since) : [];
     return jsonResponse(request, 200, {
       ok: true,
       unreadCount: (unread || []).length,
-      unreadChatCount: Number(unreadChatRow?.c || 0),
+      unreadChatCount,
       fresh: fresh.map((n) => ({
         ...n,
         created_formatted: formatDualTime(n.created_at),
@@ -519,15 +599,22 @@ export async function onRequest(context) {
     if (!body && !fileIds.length) {
       return jsonResponse(request, 400, { ok: false, error: 'Message or attachment is required.' });
     }
-    const channel = sanitizeEnum(parsed.data.channel, VALID_CHAT_CHANNELS, 'general');
+    const rawChannel = String(parsed.data.channel || 'general').trim().toLowerCase();
+    const dmPair = getDmParticipants(rawChannel);
+    if (dmPair && !dmPair.includes(session.id)) {
+      return jsonResponse(request, 403, { ok: false, error: 'You are not a participant of this private chat.' });
+    }
+    const channel = dmPair ? rawChannel : sanitizeEnum(rawChannel, VALID_CHAT_CHANNELS, 'general');
 
     const bilingual = body
       ? await translateBilingualPair(env, body, session.default_lang)
       : { source_lang: session.default_lang, body_en: '[Attachment]', body_es: '[Archivo adjunto]' };
 
     const rawLower = body.toLowerCase();
-    const isAllMention = /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
-    const mentions = isAllMention
+    const isAllMention = !dmPair && /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
+    const mentions = dmPair
+      ? [dmPair.find((id) => id !== session.id)]
+      : isAllMention
       ? TEAM_IDS.filter((id) => id !== session.id)
       : extractMentions(body).filter((id) => id !== session.id);
 
@@ -557,24 +644,32 @@ export async function onRequest(context) {
           JSON.stringify(fileIds),
           nowIso
         ),
-      db
-        .prepare(
-          `INSERT INTO general_chat_reads (member_id, last_delivered_at, last_read_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
-        )
-        .bind(session.id, nowIso, nowIso),
+      dmPair
+        ? db
+            .prepare(
+              `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+            )
+            .bind(channel, session.id, nowIso, nowIso)
+        : db
+            .prepare(
+              `INSERT INTO general_chat_reads (member_id, last_delivered_at, last_read_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+            )
+            .bind(session.id, nowIso, nowIso),
     ]);
 
     for (const fid of fileIds) {
       await db
-        .prepare("UPDATE files SET activity_id = 'general_chat', message_id = ? WHERE id = ?")
-        .bind(msgId, fid)
+        .prepare('UPDATE files SET activity_id = ?, message_id = ? WHERE id = ?')
+        .bind(dmPair ? channel : 'general_chat', msgId, fid)
         .run()
         .catch(() => {});
     }
 
-    // Notify mentioned teammates or everyone on #announcements
+    // Notify mentioned teammates, everyone on #announcements, or the DM recipient
     const recipients = new Set(mentions);
     if (channel === 'announcements') {
       for (const id of TEAM_IDS) {
@@ -586,16 +681,18 @@ export async function onRequest(context) {
         recipientId: recId,
         senderId: session.id,
         senderName: session.full_name,
-        kind: channel === 'announcements' ? 'direct_ping' : 'mention',
-        priority: channel === 'announcements' ? 'high' : 'normal',
-        titleEn:
-          channel === 'announcements'
-            ? `New Agency Announcement from ${session.full_name} (#announcements)`
-            : `${session.full_name} mentioned you in General Chat (#${channel})`,
-        titleEs:
-          channel === 'announcements'
-            ? `Nuevo anuncio de agencia de ${session.full_name} (#announcements)`
-            : `${session.full_name} te mencionó en el Chat General (#${channel})`,
+        kind: dmPair ? 'direct_ping' : channel === 'announcements' ? 'direct_ping' : 'mention',
+        priority: dmPair ? 'high' : channel === 'announcements' ? 'high' : 'normal',
+        titleEn: dmPair
+          ? `Private message from ${session.full_name}`
+          : channel === 'announcements'
+          ? `New Agency Announcement from ${session.full_name} (#announcements)`
+          : `${session.full_name} mentioned you in General Chat (#${channel})`,
+        titleEs: dmPair
+          ? `Mensaje privado de ${session.full_name}`
+          : channel === 'announcements'
+          ? `Nuevo anuncio de agencia de ${session.full_name} (#announcements)`
+          : `${session.full_name} te mencionó en el Chat General (#${channel})`,
         bodyEn: bilingual.body_en.slice(0, 280),
         bodyEs: bilingual.body_es.slice(0, 280),
         sendEmail: true,
@@ -621,7 +718,9 @@ export async function onRequest(context) {
           status: 'sent',
           read_by: [],
           delivered_to: [],
-          pending_for: TEAM_IDS.filter((id) => id !== session.id).map((id) => ({ member_id: id })),
+          pending_for: dmPair
+            ? [dmPair.find((id) => id !== session.id)].map((id) => ({ member_id: id }))
+            : TEAM_IDS.filter((id) => id !== session.id).map((id) => ({ member_id: id })),
         },
         created_at: nowIso,
         created_formatted: formatDualTime(nowIso),
@@ -630,6 +729,20 @@ export async function onRequest(context) {
   }
 
   if (group === 'chat' && sub1 === 'read' && method === 'POST') {
+    const parsed = await readJsonBody(request, 8192).catch(() => ({ data: {} }));
+    const ch = String(parsed.data?.channel || '').trim().toLowerCase();
+    const dmPair = getDmParticipants(ch);
+    if (dmPair && dmPair.includes(session.id)) {
+      await db
+        .prepare(
+          `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+        )
+        .bind(ch, session.id, nowIso, nowIso)
+        .run();
+      return jsonResponse(request, 200, { ok: true, channel: ch, last_read_at: nowIso });
+    }
     await db
       .prepare(
         `INSERT INTO general_chat_reads (member_id, last_delivered_at, last_read_at)
@@ -653,9 +766,12 @@ export async function onRequest(context) {
     if (!newBody) return jsonResponse(request, 400, { ok: false, error: 'Message cannot be empty.' });
 
     const pair = await translateBilingualPair(env, newBody, session.default_lang);
+    const dmPair = getDmParticipants(gm.channel);
     const rawLower = newBody.toLowerCase();
-    const isAllMention = /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
-    const mentions = isAllMention
+    const isAllMention = !dmPair && /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
+    const mentions = dmPair
+      ? [dmPair.find((id) => id !== session.id)]
+      : isAllMention
       ? TEAM_IDS.filter((id) => id !== session.id)
       : extractMentions(newBody).filter((id) => id !== session.id);
     const links = extractSmartLinks(newBody);
@@ -691,7 +807,9 @@ export async function onRequest(context) {
 
   if (group === 'chat' && sub1 && sub2 === 'retranslate' && method === 'POST') {
     const gm = await db.prepare('SELECT * FROM general_chat_messages WHERE id = ?').bind(sub1).first();
-    if (!gm) return jsonResponse(request, 404, { ok: false, error: 'Chat message not found.' });
+    if (!gm || !canAccessChatChannel(session, gm.channel)) {
+      return jsonResponse(request, 404, { ok: false, error: 'Chat message not found.' });
+    }
     const pair = await translateBilingualPair(env, gm.body, gm.source_lang);
     await db
       .prepare('UPDATE general_chat_messages SET source_lang = ?, body_en = ?, body_es = ? WHERE id = ?')
@@ -1116,11 +1234,14 @@ export async function onRequest(context) {
       return jsonResponse(request, 413, { ok: false, error: 'File exceeds 25 MB limit.' });
     }
 
-    if (activityId && activityId !== 'general_chat') {
+    if (activityId && activityId !== 'general_chat' && !getDmParticipants(activityId)) {
       const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(activityId).first();
       if (!actRow || !canMemberAccessActivity(session, actRow)) {
         return jsonResponse(request, 403, { ok: false, error: 'Cannot attach file to restricted activity.' });
       }
+    }
+    if (getDmParticipants(activityId) && !canAccessChatChannel(session, activityId)) {
+      return jsonResponse(request, 403, { ok: false, error: 'Not a participant of this private chat.' });
     }
 
     const fileId = generateId('fil', 9);
@@ -1188,6 +1309,10 @@ export async function onRequest(context) {
 
     if (fRow.activity_id === 'general_chat') {
       // Accessible to all authenticated agency members
+    } else if (getDmParticipants(fRow.activity_id)) {
+      if (!canAccessChatChannel(session, fRow.activity_id)) {
+        return new Response('Forbidden', { status: 403, headers: buildSecurityHeaders(request) });
+      }
     } else if (fRow.activity_id) {
       const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(fRow.activity_id).first();
       if (actRow && !canMemberAccessActivity(session, actRow)) {

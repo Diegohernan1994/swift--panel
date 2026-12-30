@@ -181,7 +181,7 @@ CREATE INDEX IF NOT EXISTS idx_client_memories ON client_memories(client_id, upd
 
 CREATE TABLE IF NOT EXISTS general_chat_messages (
   id TEXT PRIMARY KEY,
-  channel TEXT NOT NULL DEFAULT 'general' CHECK(channel IN ('general', 'announcements', 'ideas')),
+  channel TEXT NOT NULL DEFAULT 'general',
   author_id TEXT NOT NULL REFERENCES team_members(id),
   author_name TEXT NOT NULL,
   author_role TEXT NOT NULL DEFAULT 'member',
@@ -202,4 +202,12 @@ CREATE TABLE IF NOT EXISTS general_chat_reads (
   member_id TEXT PRIMARY KEY REFERENCES team_members(id) ON DELETE CASCADE,
   last_delivered_at TEXT NOT NULL DEFAULT '',
   last_read_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS dm_chat_reads (
+  channel TEXT NOT NULL,
+  member_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+  last_delivered_at TEXT NOT NULL DEFAULT '',
+  last_read_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (channel, member_id)
 );

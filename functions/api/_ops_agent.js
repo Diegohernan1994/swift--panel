@@ -544,7 +544,7 @@ export async function runAgentTurn(db, env, actor, promptText, uiLang = '', file
       .prepare('SELECT role, body FROM agent_chat_messages WHERE member_id = ? AND archived = 0 ORDER BY created_at DESC LIMIT 10')
       .bind(actor.id)
       .all(),
-    db.prepare('SELECT author_name, channel, body, body_en, body_es FROM general_chat_messages ORDER BY created_at DESC LIMIT 8').all().catch(() => ({ results: [] })),
+    db.prepare("SELECT author_name, channel, body, body_en, body_es FROM general_chat_messages WHERE channel IN ('general', 'announcements', 'ideas') ORDER BY created_at DESC LIMIT 8").all().catch(() => ({ results: [] })),
     db.prepare('SELECT id, activity_id, filename, category, uploader_name FROM files ORDER BY created_at DESC LIMIT 15').all().catch(() => ({ results: [] })),
   ]);
 

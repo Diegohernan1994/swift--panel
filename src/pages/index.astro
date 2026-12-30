@@ -212,11 +212,15 @@
             </header>
 
             <div class="wa-controls-row">
-              <div class="wa-channel-tabs" id="gchat-channel-filters">
-                <button type="button" class="wa-ch-tab active" data-gch="all" data-i18n="gchat_ch_all">All</button>
-                <button type="button" class="wa-ch-tab" data-gch="general">#general</button>
-                <button type="button" class="wa-ch-tab" data-gch="announcements">#announcements</button>
-                <button type="button" class="wa-ch-tab" data-gch="ideas">#ideas</button>
+              <div class="wa-tabs-group">
+                <div class="wa-channel-tabs" id="gchat-channel-filters">
+                  <button type="button" class="wa-ch-tab active" data-gch="all"><span data-i18n="gchat_ch_all">All</span><span id="badge-gch-general" class="wa-dm-badge" hidden>0</span></button>
+                  <button type="button" class="wa-ch-tab" data-gch="general">#general</button>
+                  <button type="button" class="wa-ch-tab" data-gch="announcements">#announcements</button>
+                  <button type="button" class="wa-ch-tab" data-gch="ideas">#ideas</button>
+                </div>
+                <span class="wa-tabs-divider" aria-hidden="true"></span>
+                <div class="wa-dm-tabs" id="wa-dm-tabs" aria-label="Private direct chats"></div>
               </div>
               <div id="wa-team-presence" style="display:flex;gap:.5rem;flex-wrap:wrap;font-size:.74rem;color:var(--muted)"></div>
             </div>
@@ -224,7 +228,7 @@
             <div id="gchat-feed" class="wa-feed"></div>
 
             <form id="gchat-form" class="wa-composer-wrap">
-              <div class="wa-quick-bar">
+              <div class="wa-quick-bar" id="wa-group-compose-bar">
                 <select id="gchat-send-channel" style="border:1px solid var(--border);background:#fff;border-radius:999px;padding:.16rem .6rem;font-size:.72rem;font-weight:600;color:#007a60">
                   <option value="general">#general</option>
                   <option value="announcements">#announcements</option>

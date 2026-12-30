@@ -241,4 +241,68 @@ test('Desk isolation, cross-agent consultation, handoffs, R2 files, read receipt
   const editedJson = await validEdit.json();
   assert.ok(editedJson.edited_at);
   assert.ok(editedJson.body_en.toLowerCase().includes('hello team'));
+
+  // 11. Private 1:1 DM chats (strict isolation: only the two participants — not even admin)
+  const dmId = 'dm_diego_gabriel';
+  // First mark Giuliano and Seda general chat as read so we can test poll unreadChatCount isolation
+  await giuliano.req('/api/ops/chat/read', { method: 'POST', body: {} });
+  await seda.req('/api/ops/chat/read', { method: 'POST', body: {} });
+
+  const dmFile = await (
+    await diego.req('/api/ops/files', {
+      method: 'POST',
+      body: {
+        filename: 'dm-private.txt',
+        mime_type: 'text/plain',
+        category: 'reference',
+        activity_id: dmId,
+        base64: Buffer.from('Secret DM attachment').toString('base64'),
+      },
+    })
+  ).json();
+  assert.equal(dmFile.ok, true);
+
+  // Non-participants cannot post to or download files from dm_diego_gabriel
+  const giuDmPost = await giuliano.req('/api/ops/chat', {
+    method: 'POST',
+    body: { channel: dmId, body: 'Trying to sneak in' },
+  });
+  assert.equal(giuDmPost.status, 403);
+  const sedaDmFile = await seda.req(`/api/ops/files/${dmFile.file.id}`);
+  assert.equal(sedaDmFile.status, 403);
+  const giuDmFile = await giuliano.req(`/api/ops/files/${dmFile.file.id}`);
+  assert.equal(giuDmFile.status, 403);
+
+  // Diego sends a private message to Gabriel
+  const dmPostRes = await diego.req('/api/ops/chat', {
+    method: 'POST',
+    body: {
+      channel: dmId,
+      body: 'Hola Gabriel, te paso el archivo privado',
+      file_ids: [dmFile.file.id],
+    },
+  });
+  assert.equal(dmPostRes.status, 201);
+  const dmMsg = (await dmPostRes.json()).message;
+  assert.equal(dmMsg.channel, dmId);
+
+  // Neither Giuliano nor Seda can see the DM in bootstrap or poll unreadChatCount
+  const sedaBootDm = await (await seda.req('/api/ops/bootstrap')).json();
+  assert.equal(sedaBootDm.generalChat.messages.some((m) => m.id === dmMsg.id), false);
+  const giuPollDm = await (await giuliano.req('/api/ops/notifications/poll')).json();
+  assert.equal(giuPollDm.unreadChatCount, 0);
+
+  // Gabriel CAN read the DM, download the file, and mark only that DM as read
+  const gabBootDm = await (await gabriel.req('/api/ops/bootstrap')).json();
+  assert.equal(gabBootDm.generalChat.messages.some((m) => m.id === dmMsg.id), true);
+  assert.equal(gabBootDm.generalChat.dmUnreadByChannel[dmId], 1);
+  const gabDmFile = await gabriel.req(`/api/ops/files/${dmFile.file.id}`);
+  assert.equal(gabDmFile.status, 200);
+  assert.equal(await gabDmFile.text(), 'Secret DM attachment');
+
+  await gabriel.req('/api/ops/chat/read', { method: 'POST', body: { channel: dmId } });
+  const diegoBootAfterRead = await (await diego.req('/api/ops/bootstrap')).json();
+  const diegoViewDm = diegoBootAfterRead.generalChat.messages.find((m) => m.id === dmMsg.id);
+  assert.equal(diegoViewDm.receipts.status, 'read');
+  assert.equal(diegoViewDm.receipts.read_by[0].member_id, 'gabriel');
 });

@@ -14,6 +14,9 @@ const state = {
   unreadCount: 0,
   generalChatMessages: [],
   generalChatReads: {},
+  dmReads: {},
+  unreadGeneralCount: 0,
+  dmUnreadByChannel: {},
   unreadChatCount: 0,
   gchatChannel: 'all',
   gchatSearch: '',
@@ -40,6 +43,21 @@ const $ = (id) => document.getElementById(id);
 
 const WA_SINGLE_TICK_SVG = `<svg class="wa-tick-icon" viewBox="0 0 16 11" fill="none" aria-hidden="true"><path d="M4.6 8.6L1.7 5.7 0.7 6.7 4.6 10.6 13.1 2.1 12.1 1.1 4.6 8.6Z" fill="currentColor"/></svg>`;
 const WA_DOUBLE_TICK_SVG = `<svg class="wa-tick-icon" viewBox="0 0 18 11" fill="none" aria-hidden="true"><path d="M4.6 8.6L1.7 5.7 0.7 6.7 4.6 10.6 13.1 2.1 12.1 1.1 4.6 8.6Z" fill="currentColor"/><path d="M9.1 8.6L7.9 7.4 6.9 8.4 9.1 10.6 17.6 2.1 16.6 1.1 9.1 8.6Z" fill="currentColor"/></svg>`;
+
+function makeDmChannelId(idA, idB) {
+  const pair = [String(idA || '').trim().toLowerCase(), String(idB || '').trim().toLowerCase()].sort();
+  return `dm_${pair[0]}_${pair[1]}`;
+}
+
+function isDmChannel(ch) {
+  return /^dm_[a-z]+_[a-z]+$/.test(String(ch || ''));
+}
+
+function getDmPeerId(ch) {
+  if (!isDmChannel(ch) || !state.me) return '';
+  const parts = String(ch).slice(3).split('_');
+  return parts.find((p) => p !== state.me.id) || '';
+}
 
 function svgIcon(id) {
   return `<svg class="icon-svg" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -223,6 +241,9 @@ async function loadWorkspace() {
   state.unreadCount = data.unreadCount || 0;
   state.generalChatMessages = data.generalChat?.messages || [];
   state.generalChatReads = data.generalChat?.reads || {};
+  state.dmReads = data.generalChat?.dmReads || {};
+  state.unreadGeneralCount = data.generalChat?.unreadGeneralCount || 0;
+  state.dmUnreadByChannel = data.generalChat?.dmUnreadByChannel || {};
   state.unreadChatCount = data.generalChat?.unreadCount || 0;
   state.agentMessages = data.agentMessages || [];
   state.outbox = data.outbox || [];
@@ -776,27 +797,102 @@ function renderGeneralChat() {
   if (!feed || !state.me) return;
 
   const preferEn = state.lang === 'en';
-  const roomTitles = {
-    all: t('gchat_title'),
-    general: 'Swift Team · #general',
-    announcements: 'Swift Team · #announcements',
-    ideas: 'Swift Team · #ideas',
-  };
-  const roomCodes = { all: 'SW', general: 'GN', announcements: 'AN', ideas: 'ID' };
-  $('wa-active-room-title').textContent = roomTitles[state.gchatChannel] || t('gchat_title');
-  $('wa-active-room-icon').textContent = roomCodes[state.gchatChannel] || 'SW';
+  const activeIsDm = isDmChannel(state.gchatChannel);
+  const peerId = activeIsDm ? getDmPeerId(state.gchatChannel) : '';
+  const peer = activeIsDm ? state.team.find((m) => m.id === peerId) : null;
 
-  $('wa-team-presence').innerHTML = state.team
-    .map((m) => {
-      const rd = state.generalChatReads?.[m.id];
-      const hasRead = Boolean(rd?.read_iso);
-      return `<span class="seen-chip">${esc(m.full_name)}${hasRead ? ' · ' + esc(t('wa_read')) : ''}</span>`;
-    })
-    .join('');
+  // Render General unread pill + Private 1:1 DM teammate tabs
+  const genBadge = $('badge-gch-general');
+  if (genBadge) {
+    genBadge.hidden = !(state.unreadGeneralCount > 0 && activeIsDm);
+    genBadge.textContent = state.unreadGeneralCount;
+  }
+
+  document.querySelectorAll('#gchat-channel-filters [data-gch]').forEach((b) => {
+    b.classList.toggle('active', !activeIsDm && b.getAttribute('data-gch') === state.gchatChannel);
+  });
+
+  const dmTabsEl = $('wa-dm-tabs');
+  if (dmTabsEl) {
+    const others = state.team.filter((m) => m.id !== state.me.id);
+    dmTabsEl.innerHTML = others
+      .map((m) => {
+        const dmId = makeDmChannelId(state.me.id, m.id);
+        const cnt = state.dmUnreadByChannel?.[dmId] || 0;
+        const isActive = state.gchatChannel === dmId;
+        return `<button type="button" class="wa-dm-tab ${isActive ? 'active' : ''}" data-dm-ch="${esc(dmId)}" title="${esc(
+          t('dm_private_label')
+        )} · ${esc(m.full_name)}">
+          <span class="wa-dm-dot" style="background:${esc(m.avatar_color || '#7436bb')}">${esc(m.full_name[0])}</span>
+          <span>${esc(m.full_name)}</span>
+          ${cnt > 0 && !isActive ? `<span class="wa-dm-badge">${cnt}</span>` : ''}
+        </button>`;
+      })
+      .join('');
+    dmTabsEl.querySelectorAll('[data-dm-ch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dmId = btn.getAttribute('data-dm-ch');
+        state.gchatChannel = dmId;
+        state.editingGchatId = '';
+        if (state.dmUnreadByChannel?.[dmId]) {
+          state.unreadChatCount = Math.max(0, state.unreadChatCount - state.dmUnreadByChannel[dmId]);
+          state.dmUnreadByChannel[dmId] = 0;
+          renderStatsAndBadges();
+        }
+        renderGeneralChat();
+        api('/api/ops/chat/read', { method: 'POST', body: { channel: dmId } }).catch(() => {});
+      });
+    });
+  }
+
+  const groupBar = $('wa-group-compose-bar');
+  if (groupBar) groupBar.hidden = activeIsDm;
+
+  const iconEl = $('wa-active-room-icon');
+  const subEl = $('gchat-reads-strip');
+  if (activeIsDm && peer) {
+    $('wa-active-room-title').textContent = `${peer.full_name} · ${t('dm_private_label')}`;
+    if (iconEl) {
+      iconEl.textContent = peer.full_name[0];
+      iconEl.style.background = peer.avatar_color || '#7436bb';
+    }
+    if (subEl) subEl.textContent = t('dm_private_sub');
+    const peerRd = state.dmReads?.[state.gchatChannel]?.[peer.id];
+    const hasRead = Boolean(peerRd?.read_iso);
+    $('wa-team-presence').innerHTML = `<span class="seen-chip">${esc(peer.full_name)}${
+      hasRead ? ' · ' + esc(t('wa_read')) : ''
+    }</span>`;
+  } else {
+    const roomTitles = {
+      all: t('gchat_title'),
+      general: 'Swift Team · #general',
+      announcements: 'Swift Team · #announcements',
+      ideas: 'Swift Team · #ideas',
+    };
+    const roomCodes = { all: 'SW', general: 'GN', announcements: 'AN', ideas: 'ID' };
+    $('wa-active-room-title').textContent = roomTitles[state.gchatChannel] || t('gchat_title');
+    if (iconEl) {
+      iconEl.textContent = roomCodes[state.gchatChannel] || 'SW';
+      iconEl.style.background = '';
+    }
+    if (subEl) subEl.textContent = t('gchat_sub');
+    $('wa-team-presence').innerHTML = state.team
+      .map((m) => {
+        const rd = state.generalChatReads?.[m.id];
+        const hasRead = Boolean(rd?.read_iso);
+        return `<span class="seen-chip">${esc(m.full_name)}${hasRead ? ' · ' + esc(t('wa_read')) : ''}</span>`;
+      })
+      .join('');
+  }
 
   const q = (state.gchatSearch || '').trim().toLowerCase();
   const msgs = state.generalChatMessages.filter((m) => {
-    if (state.gchatChannel !== 'all' && m.channel !== state.gchatChannel) return false;
+    if (activeIsDm) {
+      if (m.channel !== state.gchatChannel) return false;
+    } else {
+      if (isDmChannel(m.channel)) return false;
+      if (state.gchatChannel !== 'all' && m.channel !== state.gchatChannel) return false;
+    }
     if (q) {
       const hay = `${m.author_name} ${m.body} ${m.body_en} ${m.body_es} ${m.channel}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -806,14 +902,18 @@ function renderGeneralChat() {
 
   const topPills = `
     <div class="wa-date-chip">${esc(t('wa_today'))}</div>
-    <div class="wa-enc-chip">${esc(t('wa_enc_banner'))}</div>
+    <div class="wa-enc-chip">${esc(activeIsDm ? t('dm_enc_banner') : t('wa_enc_banner'))}</div>
   `;
 
   if (!msgs.length) {
     feed.innerHTML =
       topPills +
       `<div class="wa-date-chip">${
-        state.lang === 'en' ? 'No messages in this channel yet' : 'Sin mensajes en este canal todavía'
+        activeIsDm
+          ? esc(t('dm_empty'))
+          : state.lang === 'en'
+          ? 'No messages in this channel yet'
+          : 'Sin mensajes en este canal todavía'
       }</div>`;
     return;
   }
@@ -881,7 +981,7 @@ function renderGeneralChat() {
                       )}</span>`
                     : ''
                 }
-                <span class="wa-ch-badge">#${esc(m.channel)}</span>
+                ${activeIsDm ? '' : `<span class="wa-ch-badge">#${esc(m.channel)}</span>`}
               </div>
               <div class="wa-bubble-actions">
                 ${
@@ -1483,10 +1583,21 @@ function switchTab(tabName) {
     $(`tab-${tName}`).hidden = tName !== tabName;
   });
   if (tabName === 'chat') {
-    state.unreadChatCount = 0;
-    renderStatsAndBadges();
-    renderGeneralChat();
-    api('/api/ops/chat/read', { method: 'POST' }).catch(() => {});
+    if (isDmChannel(state.gchatChannel)) {
+      if (state.dmUnreadByChannel?.[state.gchatChannel]) {
+        state.unreadChatCount = Math.max(0, state.unreadChatCount - state.dmUnreadByChannel[state.gchatChannel]);
+        state.dmUnreadByChannel[state.gchatChannel] = 0;
+      }
+      renderStatsAndBadges();
+      renderGeneralChat();
+      api('/api/ops/chat/read', { method: 'POST', body: { channel: state.gchatChannel } }).catch(() => {});
+    } else {
+      state.unreadChatCount = Math.max(0, state.unreadChatCount - (state.unreadGeneralCount || 0));
+      state.unreadGeneralCount = 0;
+      renderStatsAndBadges();
+      renderGeneralChat();
+      api('/api/ops/chat/read', { method: 'POST' }).catch(() => {});
+    }
   }
 }
 
@@ -1943,10 +2054,21 @@ function bindEvents() {
         renderStagedPills('na-staged-files', state.stagedNewActFiles);
         toast(state.lang === 'en' ? 'Screenshot staged' : 'Captura lista');
       } else if (state.activeTab === 'chat') {
-        const up = await uploadSingleFile(namedFile, { activityId: 'general_chat', category: 'screenshot' });
+        const up = await uploadSingleFile(namedFile, {
+          activityId: isDmChannel(state.gchatChannel) ? state.gchatChannel : 'general_chat',
+          category: 'screenshot',
+        });
         state.stagedGchatFiles.push(up);
         renderStagedPills('gchat-staged-files', state.stagedGchatFiles);
-        toast(state.lang === 'en' ? 'Screenshot staged in General Chat' : 'Captura lista en Chat General');
+        toast(
+          isDmChannel(state.gchatChannel)
+            ? state.lang === 'en'
+              ? 'Screenshot staged in private chat'
+              : 'Captura lista en chat privado'
+            : state.lang === 'en'
+            ? 'Screenshot staged in General Chat'
+            : 'Captura lista en Chat General'
+        );
       } else if (state.activeTab === 'agent') {
         const up = await uploadSingleFile(namedFile, { category: 'screenshot' });
         state.stagedAgentFiles.push(up);
@@ -2218,10 +2340,15 @@ function bindEvents() {
   document.querySelectorAll('#gchat-channel-filters [data-gch]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.gchatChannel = btn.getAttribute('data-gch');
-      document.querySelectorAll('#gchat-channel-filters [data-gch]').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      state.editingGchatId = '';
       if (state.gchatChannel !== 'all') {
         $('gchat-send-channel').value = state.gchatChannel;
+      }
+      if (state.unreadGeneralCount > 0) {
+        state.unreadChatCount = Math.max(0, state.unreadChatCount - state.unreadGeneralCount);
+        state.unreadGeneralCount = 0;
+        renderStatsAndBadges();
+        api('/api/ops/chat/read', { method: 'POST' }).catch(() => {});
       }
       renderGeneralChat();
     });
@@ -2239,7 +2366,10 @@ function bindEvents() {
   $('gchat-file-input').addEventListener('change', async (ev) => {
     for (const f of Array.from(ev.target.files || [])) {
       try {
-        const up = await uploadSingleFile(f, { activityId: 'general_chat', category: 'reference' });
+        const up = await uploadSingleFile(f, {
+          activityId: isDmChannel(state.gchatChannel) ? state.gchatChannel : 'general_chat',
+          category: 'reference',
+        });
         state.stagedGchatFiles.push(up);
         renderStagedPills('gchat-staged-files', state.stagedGchatFiles);
       } catch (err) {
@@ -2272,7 +2402,7 @@ function bindEvents() {
     const body = $('gchat-input').value.trim();
     const fileIds = state.stagedGchatFiles.map((f) => f.id);
     if (!body && !fileIds.length) return;
-    const channel = $('gchat-send-channel').value;
+    const channel = isDmChannel(state.gchatChannel) ? state.gchatChannel : $('gchat-send-channel').value;
 
     $('gchat-input').value = '';
     if ($('gchat-live-translation')) {

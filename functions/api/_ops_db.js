@@ -19,6 +19,29 @@ export const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 export const VALID_CHAT_CHANNELS = ['general', 'announcements', 'ideas'];
 export const TEAM_IDS = ['seda', 'gabriel', 'giuliano', 'diego'];
 
+export function makeDmChannelId(idA, idB) {
+  const a = String(idA || '').toLowerCase();
+  const b = String(idB || '').toLowerCase();
+  if (!TEAM_IDS.includes(a) || !TEAM_IDS.includes(b) || a === b) return '';
+  const [first, second] = [a, b].sort();
+  return `dm_${first}_${second}`;
+}
+
+export function getDmParticipants(channel) {
+  const m = /^dm_([a-z]+)_([a-z]+)$/.exec(String(channel || ''));
+  if (!m) return null;
+  if (!TEAM_IDS.includes(m[1]) || !TEAM_IDS.includes(m[2]) || m[1] === m[2]) return null;
+  return [m[1], m[2]];
+}
+
+export function canAccessChatChannel(member, channel) {
+  if (!member) return false;
+  const ch = String(channel || '');
+  if (VALID_CHAT_CHANNELS.includes(ch)) return true;
+  const pair = getDmParticipants(ch);
+  return Boolean(pair && pair.includes(member.id));
+}
+
 const seededDbs = new WeakSet();
 const chatMigratedDbs = new WeakSet();
 
@@ -51,6 +74,15 @@ export async function ensureGeneralChatTables(db) {
         last_read_at TEXT NOT NULL DEFAULT ''
       )
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS dm_chat_reads (
+        channel TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        last_delivered_at TEXT NOT NULL DEFAULT '',
+        last_read_at TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (channel, member_id)
+      )
+    `),
   ]);
 
   // Additive column checks for existing local D1 databases
@@ -67,6 +99,45 @@ export async function ensureGeneralChatTables(db) {
     await db
       .prepare("ALTER TABLE general_chat_messages ADD COLUMN edited_at TEXT NOT NULL DEFAULT ''")
       .run()
+      .catch(() => {});
+  }
+  // Auto-migrate legacy CHECK(channel IN (...)) constraint so private 1:1 dm_* channels work on existing D1 DBs
+  const schemaRow = await db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='general_chat_messages'")
+    .first()
+    .catch(() => null);
+  if (schemaRow?.sql && /CHECK\s*\(\s*channel\s+IN/i.test(schemaRow.sql)) {
+    await db
+      .batch([
+        db.prepare(`
+          CREATE TABLE general_chat_messages_v2 (
+            id TEXT PRIMARY KEY,
+            channel TEXT NOT NULL DEFAULT 'general',
+            author_id TEXT NOT NULL,
+            author_name TEXT NOT NULL,
+            author_role TEXT NOT NULL DEFAULT 'member',
+            author_color TEXT NOT NULL DEFAULT '#7436bb',
+            source_lang TEXT NOT NULL DEFAULT 'es',
+            body TEXT NOT NULL,
+            body_en TEXT NOT NULL DEFAULT '',
+            body_es TEXT NOT NULL DEFAULT '',
+            mentions_json TEXT NOT NULL DEFAULT '[]',
+            links_json TEXT NOT NULL DEFAULT '[]',
+            file_ids_json TEXT NOT NULL DEFAULT '[]',
+            edited_at TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+          )
+        `),
+        db.prepare(`
+          INSERT INTO general_chat_messages_v2
+          (id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, edited_at, created_at)
+          SELECT id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, COALESCE(edited_at, ''), created_at
+          FROM general_chat_messages
+        `),
+        db.prepare('DROP TABLE general_chat_messages'),
+        db.prepare('ALTER TABLE general_chat_messages_v2 RENAME TO general_chat_messages'),
+        db.prepare('CREATE INDEX IF NOT EXISTS idx_gen_chat_created ON general_chat_messages(channel, created_at ASC)'),
+      ])
       .catch(() => {});
   }
   const amsgCols = await db.prepare('PRAGMA table_info(activity_messages)').all().catch(() => ({ results: [] }));
