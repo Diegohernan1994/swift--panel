@@ -1,0 +1,233 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { launchOpsServer } from './site.mjs';
+
+async function createClientSession(origin, username, password) {
+  const res = await fetch(`${origin}/api/ops/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  assert.equal(res.status, 200);
+  const setCookie = res.headers.get('set-cookie') || '';
+  const cookie = setCookie.split(';')[0];
+  const body = await res.json();
+  assert.equal(body.ok, true);
+
+  return {
+    cookie,
+    csrfToken: body.csrfToken,
+    me: body.me,
+    async req(path, opts = {}) {
+      const headers = {
+        Cookie: cookie,
+        ...(opts.headers || {}),
+      };
+      if (opts.method && !['GET', 'HEAD'].includes(opts.method.toUpperCase())) {
+        headers['x-csrf-token'] = body.csrfToken;
+      }
+      let payload = opts.body;
+      if (payload && typeof payload === 'object' && !(payload instanceof FormData)) {
+        headers['Content-Type'] = 'application/json';
+        payload = JSON.stringify(payload);
+      }
+      const r = await fetch(`${origin}${path}`, { ...opts, headers, body: payload });
+      return r;
+    },
+  };
+}
+
+test('Desk isolation, cross-agent consultation, handoffs, R2 files, read receipts & AI proposals', async (t) => {
+  const site = await launchOpsServer({
+    envOverrides: { REQUIRE_LOGIN: '1', DISABLE_OUTBOUND_EMAIL: '1', DISABLE_OUTBOUND_TRANSLATE: '1' },
+  });
+  t.after(() => site.stop());
+
+  // 1. Real PBKDF2 login required when REQUIRE_LOGIN=1 (blocks 1-click quick_member_id)
+  const blockedQuick = await fetch(`${site.origin}/api/ops/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quick_member_id: 'seda' }),
+  });
+  assert.equal(blockedQuick.status, 401);
+
+  const seda = await createClientSession(site.origin, 'seda', 'SwiftOps2026!');
+  const gabriel = await createClientSession(site.origin, 'gabriel', 'SwiftOps2026!');
+  const giuliano = await createClientSession(site.origin, 'giuliano', 'SwiftOps2026!');
+  const diego = await createClientSession(site.origin, 'diego', 'SwiftOps2026!');
+
+  assert.equal(seda.me.default_lang, 'en');
+  assert.equal(gabriel.me.default_lang, 'es');
+  assert.equal(giuliano.me.default_lang, 'es');
+  assert.equal(diego.me.default_lang, 'es');
+
+  // 2. Seda assigns a private design task ONLY to Gabriel
+  const createRes = await seda.req('/api/ops/activities', {
+    method: 'POST',
+    body: {
+      title: 'Create new brand deck for Modern Roofing',
+      client_id: 'cli_modern',
+      assignee_id: 'gabriel',
+      priority: 'urgent',
+      description: 'Reference deck at https://www.figma.com/file/abc123/Modern-Roofing',
+    },
+  });
+  assert.equal(createRes.status, 201);
+  const createdAct = (await createRes.json()).activity;
+  assert.equal(createdAct.links[0].provider, 'Figma');
+
+  // 3. Verify strict desk isolation: Gabriel & Seda see it, Diego does NOT see it!
+  const diegoBoot1 = await (await diego.req('/api/ops/bootstrap')).json();
+  assert.equal(
+    diegoBoot1.activities.some((a) => a.id === createdAct.id),
+    false,
+    'Diego should not see Gabriel private activity'
+  );
+  const diegoDirect = await diego.req(`/api/ops/activities/${createdAct.id}`);
+  assert.equal(diegoDirect.status, 404);
+
+  // 4. Gabriel opens the task -> records "seen_by.gabriel" timestamp & uploads a binary deliverable to R2
+  const gabOpen = await (await gabriel.req(`/api/ops/activities/${createdAct.id}`)).json();
+  assert.ok(gabOpen.activity.seen_by.gabriel?.iso);
+
+  const fileUploadRes = await gabriel.req('/api/ops/files', {
+    method: 'POST',
+    body: {
+      filename: 'modern-roofing-mockup.pdf',
+      mime_type: 'application/pdf',
+      category: 'deliverable',
+      activity_id: createdAct.id,
+      base64: Buffer.from('%PDF-1.4 Swift Mockup Content').toString('base64'),
+    },
+  });
+  assert.equal(fileUploadRes.status, 201);
+  const uploadedFile = (await fileUploadRes.json()).file;
+
+  // Diego still cannot download Gabriel's private R2 file
+  const diegoFileAttempt = await diego.req(`/api/ops/files/${uploadedFile.id}`);
+  assert.equal(diegoFileAttempt.status, 403);
+
+  // 5. Gabriel sends a cross-agent consultation to Diego -> unlocks shared access + notifies Diego + captures email
+  const consultRes = await gabriel.req(`/api/ops/activities/${createdAct.id}/messages`, {
+    method: 'POST',
+    body: {
+      kind: 'consult',
+      target_member_id: 'diego',
+      body: '@diego ¿qué medidas exactas necesita el hero de la landing en Astro?',
+      file_ids: [uploadedFile.id],
+    },
+  });
+  assert.equal(consultRes.status, 201);
+
+  // Now Diego CAN access the shared activity AND download the attached R2 PDF!
+  const diegoOpen = await diego.req(`/api/ops/activities/${createdAct.id}`);
+  assert.equal(diegoOpen.status, 200);
+  const diegoFileOk = await diego.req(`/api/ops/files/${uploadedFile.id}`);
+  assert.equal(diegoFileOk.status, 200);
+  assert.equal(await diegoFileOk.text(), '%PDF-1.4 Swift Mockup Content');
+
+  // 6. Gabriel submits for Seda's review, and Seda approves & closes it
+  const revRes = await gabriel.req(`/api/ops/activities/${createdAct.id}/messages`, {
+    method: 'POST',
+    body: { kind: 'review', body: 'Diseño terminado listo para tu aprobación @seda' },
+  });
+  assert.equal((await revRes.json()).activity.status, 'in_review');
+
+  const appRes = await seda.req(`/api/ops/activities/${createdAct.id}/messages`, {
+    method: 'POST',
+    body: { kind: 'approval', decision: 'approve', body: 'Approved!' },
+  });
+  assert.equal((await appRes.json()).activity.status, 'done');
+
+  // 7. Conversational AI Agent proposal flow + Daily Digest email outbox
+  const chatTurnRes = await seda.req('/api/ops/agent/chat', {
+    method: 'POST',
+    body: {
+      prompt: 'Assign Giuliano to launch Google Ads remarketing for Exodus Remodeling tomorrow urgent',
+      lang: 'en',
+    },
+  });
+  assert.equal(chatTurnRes.status, 200);
+  const chatTurn = await chatTurnRes.json();
+  assert.equal(chatTurn.assistant_message.proposal.action, 'create_activity');
+  assert.equal(chatTurn.assistant_message.proposal.state, 'pending');
+
+  const confirmRes = await seda.req(`/api/ops/agent/proposals/${chatTurn.assistant_message.id}`, {
+    method: 'POST',
+    body: { decision: 'confirm' },
+  });
+  assert.equal(confirmRes.status, 200);
+
+  const giuBoot = await (await giuliano.req('/api/ops/bootstrap')).json();
+  assert.equal(
+    giuBoot.activities.some((a) => a.assignee_id === 'giuliano' && a.client_name.includes('Exodus')),
+    true
+  );
+
+  // 8. Trigger Daily 8:30 AM PT Digest and verify emails in outbox
+  const digestRes = await seda.req('/api/ops/digest/run', { method: 'POST', body: {} });
+  assert.equal(digestRes.status, 200);
+  const sedaBootFinal = await (await seda.req('/api/ops/bootstrap')).json();
+  assert.ok(sedaBootFinal.outbox.length >= 4);
+
+  // 9. Bilingual General Agency Chat (EN -> ES & ES -> EN + @mentions + shared R2 files)
+  const sedaChatRes = await seda.req('/api/ops/chat', {
+    method: 'POST',
+    body: {
+      channel: 'announcements',
+      body: 'Good morning team! Please check the new campaign today @gabriel',
+    },
+  });
+  assert.equal(sedaChatRes.status, 201);
+  const sedaMsg = (await sedaChatRes.json()).message;
+  assert.equal(sedaMsg.source_lang, 'en');
+  assert.ok(sedaMsg.body_en.toLowerCase().includes('good morning'));
+  assert.ok(sedaMsg.body_es.toLowerCase().includes('buenos días'));
+
+  const diegoChatFile = await (
+    await diego.req('/api/ops/files', {
+      method: 'POST',
+      body: {
+        filename: 'shared-note.txt',
+        mime_type: 'text/plain',
+        category: 'reference',
+        activity_id: 'general_chat',
+        base64: Buffer.from('Shared team note').toString('base64'),
+      },
+    })
+  ).json();
+
+  const diegoChatRes = await diego.req('/api/ops/chat', {
+    method: 'POST',
+    body: {
+      channel: 'general',
+      body: 'Hola equipo, ya terminé el footer y compartí nota para @seda',
+      file_ids: [diegoChatFile.file.id],
+    },
+  });
+  assert.equal(diegoChatRes.status, 201);
+  const diegoMsg = (await diegoChatRes.json()).message;
+  assert.equal(diegoMsg.source_lang, 'es');
+  assert.ok(diegoMsg.body_en.toLowerCase().includes('hello team'));
+
+  // Giuliano (any authenticated member) can access files posted in General Chat
+  const giuSharedFile = await giuliano.req(`/api/ops/files/${diegoChatFile.file.id}`);
+  assert.equal(giuSharedFile.status, 200);
+  assert.equal(await giuSharedFile.text(), 'Shared team note');
+
+  // 10. Sender-only message editing + automatic ES -> EN translation + sent/delivered/read receipts
+  const forbiddenEdit = await giuliano.req(`/api/ops/chat/${diegoMsg.id}`, {
+    method: 'PATCH',
+    body: { body: 'Intento editar mensaje ajeno' },
+  });
+  assert.equal(forbiddenEdit.status, 403);
+
+  const validEdit = await diego.req(`/api/ops/chat/${diegoMsg.id}`, {
+    method: 'PATCH',
+    body: { body: 'Hola equipo, subí diseños nuevos hoy @seda' },
+  });
+  assert.equal(validEdit.status, 200);
+  const editedJson = await validEdit.json();
+  assert.ok(editedJson.edited_at);
+  assert.ok(editedJson.body_en.toLowerCase().includes('hello team'));
+});

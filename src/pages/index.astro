@@ -1,0 +1,688 @@
+---
+// Swift Command Desk — Clean Tabbed Agency Operations Hub (Zero Emojis, Zero Side Stripes)
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#6d31b5" />
+    <title>Swift Command Desk | Internal Agency Operations</title>
+    <link rel="icon" type="image/jpeg" href="/media/cropped-swift-512-192x192.jpg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" href="/fonts/league-spartan.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/ops/styles.css" />
+  </head>
+  <body>
+    <!-- Vector Icons & Mascot Sprite (Zero Emojis) -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="ic-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+      <symbol id="ic-clip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+      <symbol id="ic-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></symbol>
+      <symbol id="ic-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7z"/></symbol>
+      <symbol id="ic-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+      <symbol id="ic-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+      <symbol id="ic-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+      <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="ic-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+      <symbol id="ic-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+      <symbol id="swifty-mascot" viewBox="0 0 120 120" fill="none">
+        <defs>
+          <linearGradient id="ops-swifty-plum" x1="22" y1="10" x2="98" y2="108" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#8B46DC" />
+            <stop offset="0.55" stop-color="#7436BB" />
+            <stop offset="1" stop-color="#CA34FF" />
+          </linearGradient>
+          <linearGradient id="ops-swifty-beak" x1="52" y1="60" x2="68" y2="76" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#FFC43D" />
+            <stop offset="1" stop-color="#F28500" />
+          </linearGradient>
+        </defs>
+        <ellipse cx="60" cy="111" rx="26" ry="3.8" fill="#9358fc" opacity=".2" />
+        <path d="M32 61C16 65 10 86 18 92C25 98 33 87 37 78Z" fill="url(#ops-swifty-plum)" />
+        <path d="M86 62C101 62 107 49 111 56C115 65 106 82 86 82Z" fill="url(#ops-swifty-plum)" />
+        <path d="M31 62C31 40 43 26 60 26C77 26 89 40 89 62V88C89 99 77 106 60 106C43 106 31 99 31 88V62Z" fill="url(#ops-swifty-plum)" />
+        <path d="M60 10C53 15 50 22 51 28L63 27C65 20 64 14 60 10Z" fill="#CA34FF" />
+        <path d="M71 13C65 17 61 22 60 28L71 29C74 23 74 17 71 13Z" fill="#7436BB" />
+        <path d="M42 78C42 70 50 66 60 66C70 66 78 70 78 78V92C78 100 70 105 60 105C50 105 42 100 42 92V78Z" fill="#FFFFFF" />
+        <path d="M62 79L55 88H60L58 96L66 86H61L62 79Z" fill="#7436BB" />
+        <path d="M30 52C30 35 43 24 60 24C77 24 90 35 90 52" stroke="#C497FF" stroke-width="3.2" stroke-linecap="round" />
+        <rect x="25" y="47" width="7" height="14" rx="3.5" fill="#0D0D11" />
+        <rect x="88" y="47" width="7" height="14" rx="3.5" fill="#0D0D11" />
+        <circle cx="91.5" cy="54" r="2.2" fill="#34D399" />
+        <rect x="35" y="40" width="50" height="24" rx="12" fill="#0D0D11" stroke="#E5D4FF" stroke-width="1.6" />
+        <ellipse cx="48.5" cy="52" rx="4.6" ry="5.4" fill="#FFFFFF" />
+        <circle class="swifty-pupil" data-cx="49.5" data-cy="51.2" cx="49.5" cy="51.2" r="1.9" fill="#CA34FF" />
+        <ellipse cx="71.5" cy="52" rx="4.6" ry="5.4" fill="#FFFFFF" />
+        <circle class="swifty-pupil" data-cx="72.5" data-cy="51.2" cx="72.5" cy="51.2" r="1.9" fill="#CA34FF" />
+        <path d="M54 60C56 58.2 64 58.2 66 60L60 69.5L54 60Z" fill="url(#ops-swifty-beak)" />
+      </symbol>
+    </svg>
+
+    <!-- AUTH / LOCAL DESK SELECTOR -->
+    <main id="auth-view" class="auth-screen" hidden>
+      <div class="auth-card">
+        <div class="auth-top">
+          <img class="auth-logo" src="/media/swift.svg" alt="Swift Ad Solutions" />
+          <div class="segmented">
+            <button type="button" class="seg-btn" data-set-lang="en">EN</button>
+            <button type="button" class="seg-btn" data-set-lang="es">ES</button>
+          </div>
+        </div>
+        <span class="auth-pill" data-i18n="login_pill">Internal Agency Operations</span>
+        <h1 data-i18n="login_title">Sign in to Swift Command Desk</h1>
+        <p class="auth-sub" data-i18n="login_sub">Centralized activities, deliverables, files, cross-agent consultations, and team chat.</p>
+
+        <section id="quick-switch-box" class="quick-roster-box" hidden>
+          <h3 data-i18n="quick_switch_title">Local Workspace Selector</h3>
+          <p data-i18n="quick_switch_hint">Enter any isolated desk with one click (disabled automatically when REQUIRE_LOGIN=1 in production).</p>
+          <div id="roster-grid" class="roster-grid"></div>
+        </section>
+
+        <div class="divider-label" data-i18n="or_password">Or sign in with credentials</div>
+        <form id="login-form" class="auth-form">
+          <div class="field">
+            <label for="login-user" data-i18n="username">Username</label>
+            <input id="login-user" name="username" required autocomplete="username" placeholder="seda / gabriel / giuliano / diego" />
+          </div>
+          <div class="field">
+            <label for="login-pass" data-i18n="password">Password</label>
+            <input id="login-pass" name="password" type="password" required autocomplete="current-password" placeholder="SwiftOps2026!" />
+          </div>
+          <button type="submit" class="btn primary" data-i18n="sign_in">Sign In</button>
+        </form>
+        <output id="login-error" class="form-error" aria-live="polite"></output>
+      </div>
+    </main>
+
+    <!-- CLEAN TOP-TABBED WORKSPACE SHELL -->
+    <div id="app-view" class="app-shell" hidden>
+      <header class="top-header">
+        <div class="top-header-inner">
+          <div class="brand-cluster">
+            <img class="brand-logo-dark" src="/media/swift.svg" alt="Swift" />
+            <span class="brand-divider"></span>
+            <span id="scope-pill" class="scope-label">Director View</span>
+            <span class="brand-divider"></span>
+            <span id="live-clock" class="clock-text">PT · ART</span>
+          </div>
+
+          <div class="header-actions">
+            <select id="header-quick-switch" class="desk-select" title="Switch Desk" hidden></select>
+            <button type="button" id="btn-open-new-act" class="btn small primary">
+              <svg class="icon-svg"><use href="#ic-plus"/></svg>
+              <span data-i18n="btn_new_activity">New Activity</span>
+            </button>
+            <button type="button" id="btn-open-ping" class="btn small" data-i18n="btn_direct_ping">Send Alert</button>
+            <button type="button" id="btn-enable-push" class="btn small ghost" data-i18n="btn_enable_push">Enable Push</button>
+            <button type="button" id="btn-install-pwa" class="btn small ghost" hidden data-i18n="btn_install_pwa">Install App</button>
+            <div class="segmented">
+              <button type="button" class="seg-btn" data-set-lang="en">EN</button>
+              <button type="button" class="seg-btn" data-set-lang="es">ES</button>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:.45rem;padding-left:.35rem">
+              <span id="side-avatar" class="avatar-circle" style="width:28px;height:28px;font-size:.75rem;background:#6d31b5">S</span>
+              <span id="side-name" style="font-size:.82rem;font-weight:600">Seda</span>
+              <span id="side-role" hidden></span>
+            </div>
+            <button type="button" id="btn-logout" class="btn small ghost" data-i18n="sign_out">Sign Out</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- HORIZONTAL PRIMARY TABS -->
+      <div class="primary-tabs-bar">
+        <div class="primary-tabs-inner">
+          <nav class="tabs-nav" aria-label="Primary Tabs">
+            <button type="button" class="tab-link active" data-tab="agent">
+              <span data-i18n="nav_agent">AI Agent</span>
+            </button>
+            <button type="button" class="tab-link" data-tab="activities">
+              <span data-i18n="nav_activities">Activities</span>
+              <span id="badge-review" class="count-pill" hidden>0</span>
+            </button>
+            <button type="button" class="tab-link" data-tab="chat">
+              <span data-i18n="nav_chat">General Chat</span>
+              <span id="badge-chat" class="count-pill alert" hidden>0</span>
+            </button>
+            <button type="button" class="tab-link" data-tab="notifications" id="btn-bell">
+              <span data-i18n="nav_notifications">Notifications</span>
+              <span id="badge-notif" class="count-pill alert" hidden>0</span>
+              <span id="top-bell-count" hidden>0</span>
+            </button>
+            <button type="button" class="tab-link" data-tab="team">
+              <span data-i18n="nav_team">Team &amp; Settings</span>
+            </button>
+            <button type="button" class="tab-link" data-tab="clients">
+              <span data-i18n="nav_clients">Clients &amp; Rules</span>
+            </button>
+            <button type="button" class="tab-link" id="nav-outbox-btn" data-tab="outbox">
+              <span data-i18n="nav_outbox">Emails &amp; Digest</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      <div class="content-wrap">
+        <!-- TAB 1: ACTIVITIES -->
+        <section id="tab-activities" class="tab-pane" hidden>
+          <div class="stats-strip" id="stats-strip">
+            <div class="stat-card"><span data-i18n="stat_total">Total Visible</span><strong id="st-total">0</strong></div>
+            <div class="stat-card"><span data-i18n="stat_in_progress">Active</span><strong id="st-prog">0</strong></div>
+            <div class="stat-card"><span data-i18n="stat_blocked">Consultations</span><strong id="st-block">0</strong></div>
+            <div class="stat-card"><span data-i18n="stat_in_review">In Review</span><strong id="st-rev">0</strong></div>
+            <div class="stat-card"><span data-i18n="stat_done">Completed</span><strong id="st-done">0</strong></div>
+          </div>
+
+          <div class="subtabs-row">
+            <div class="segmented">
+              <button type="button" class="seg-btn active" id="btn-view-kanban" data-i18n="view_kanban">Board</button>
+              <button type="button" class="seg-btn" id="btn-view-list" data-i18n="view_list">Table</button>
+            </div>
+            <div class="filter-controls">
+              <select id="filter-client"></select>
+              <select id="filter-member"></select>
+              <input id="filter-search" type="search" data-i18n-ph="search_ph" placeholder="Search activities..." />
+            </div>
+          </div>
+
+          <div id="kanban-container" class="kanban-grid"></div>
+          <div id="list-container" class="data-table-wrap" hidden></div>
+        </section>
+
+        <!-- TAB 2: WHATSAPP-STYLE BILINGUAL GENERAL CHAT (TABBED, NO SIDEBAR, NO EMOJIS) -->
+        <section id="tab-chat" class="tab-pane" hidden>
+          <div class="wa-card">
+            <header class="wa-top-bar">
+              <div class="wa-group-id">
+                <div class="wa-group-circle" id="wa-active-room-icon">SW</div>
+                <div>
+                  <h3 id="wa-active-room-title" data-i18n="gchat_title">Swift Team Chat</h3>
+                  <p id="gchat-reads-strip" data-i18n="gchat_sub">Seda, Gabriel, Giuliano, Diego · Automatic English &amp; Spanish</p>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+                <input id="wa-search-input" class="wa-filter-input" type="search" data-i18n-ph="wa_search_ph" placeholder="Filter messages..." />
+                <div class="segmented">
+                  <button type="button" id="btn-gchat-both" class="seg-btn active" data-i18n="gchat_mode_both">EN + ES</button>
+                  <button type="button" id="btn-gchat-mine" class="seg-btn" data-i18n="gchat_mode_mine">Single</button>
+                </div>
+              </div>
+            </header>
+
+            <div class="wa-controls-row">
+              <div class="wa-channel-tabs" id="gchat-channel-filters">
+                <button type="button" class="wa-ch-tab active" data-gch="all" data-i18n="gchat_ch_all">All</button>
+                <button type="button" class="wa-ch-tab" data-gch="general">#general</button>
+                <button type="button" class="wa-ch-tab" data-gch="announcements">#announcements</button>
+                <button type="button" class="wa-ch-tab" data-gch="ideas">#ideas</button>
+              </div>
+              <div id="wa-team-presence" style="display:flex;gap:.5rem;flex-wrap:wrap;font-size:.74rem;color:var(--muted)"></div>
+            </div>
+
+            <div id="gchat-feed" class="wa-feed"></div>
+
+            <form id="gchat-form" class="wa-composer-wrap">
+              <div class="wa-quick-bar">
+                <select id="gchat-send-channel" style="border:1px solid var(--border);background:#fff;border-radius:999px;padding:.16rem .6rem;font-size:.72rem;font-weight:600;color:#007a60">
+                  <option value="general">#general</option>
+                  <option value="announcements">#announcements</option>
+                  <option value="ideas">#ideas</option>
+                </select>
+                <button type="button" class="wa-mention-pill" data-insert-mention="@all">@all</button>
+                <button type="button" class="wa-mention-pill" data-insert-mention="@seda">@seda</button>
+                <button type="button" class="wa-mention-pill" data-insert-mention="@gabriel">@gabriel</button>
+                <button type="button" class="wa-mention-pill" data-insert-mention="@giuliano">@giuliano</button>
+                <button type="button" class="wa-mention-pill" data-insert-mention="@diego">@diego</button>
+              </div>
+              <div id="gchat-staged-files" class="staged-files-bar"></div>
+              <div id="gchat-live-translation" style="font-size:.78rem;color:#006d57;background:#e7f8f3;border:1px solid #bfece0;border-radius:8px;padding:.38rem .75rem;margin-bottom:.5rem" hidden></div>
+              <div class="wa-input-row">
+                <label class="wa-icon-btn" title="Attach File">
+                  <svg class="icon-svg"><use href="#ic-clip"/></svg>
+                  <input id="gchat-file-input" type="file" multiple hidden />
+                </label>
+                <textarea id="gchat-input" class="wa-pill-textarea" rows="1" data-i18n-ph="gchat_ph" placeholder="Write a message in English or Spanish..."></textarea>
+                <button type="button" id="btn-gchat-voice" class="wa-icon-btn" title="Voice">
+                  <svg class="icon-svg"><use href="#ic-mic"/></svg>
+                </button>
+                <button type="submit" class="wa-send-circle" title="Send">
+                  <svg class="icon-svg" style="stroke:#fff"><use href="#ic-send"/></svg>
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 3: IMMERSIVE DARK AI AGENT STAGE (IND-INSPIRED, SWIFT PURPLE) -->
+        <section id="tab-agent" class="tab-pane">
+          <div class="ind-agent-stage">
+            <div class="ind-stage-top">
+              <div class="ind-stage-id">
+                <strong id="agent-heading">Swifty Director AI</strong>
+                <span id="agent-scope-note" class="ind-stage-badge">Live Workspace</span>
+              </div>
+              <button type="button" id="btn-agent-reset" class="ind-ghost-btn" data-i18n="agent_reset">New Chat</button>
+            </div>
+
+            <div class="ind-stage-body">
+              <!-- Centered Hero Greeting when conversation is empty -->
+              <div id="agent-welcome-hero" class="ind-welcome-hero">
+                <button type="button" id="swifty-mascot-btn" class="ind-mascot-ring" title="Swifty AI">
+                  <svg id="swifty-live-svg" class="mascot-avatar" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="live-swifty-plum" x1="22" y1="10" x2="98" y2="108" gradientUnits="userSpaceOnUse">
+                        <stop offset="0" stop-color="#8B46DC" />
+                        <stop offset="0.55" stop-color="#7436BB" />
+                        <stop offset="1" stop-color="#CA34FF" />
+                      </linearGradient>
+                      <linearGradient id="live-swifty-beak" x1="52" y1="60" x2="68" y2="76" gradientUnits="userSpaceOnUse">
+                        <stop offset="0" stop-color="#FFC43D" />
+                        <stop offset="1" stop-color="#F28500" />
+                      </linearGradient>
+                    </defs>
+                    <ellipse cx="60" cy="111" rx="26" ry="3.8" fill="#9358fc" opacity=".25" />
+                    <path class="swifty-wing-l" d="M32 61C16 65 10 86 18 92C25 98 33 87 37 78Z" fill="url(#live-swifty-plum)" />
+                    <path class="swifty-wing-r" d="M86 62C101 62 107 49 111 56C115 65 106 82 86 82Z" fill="url(#live-swifty-plum)" />
+                    <path d="M31 62C31 40 43 26 60 26C77 26 89 40 89 62V88C89 99 77 106 60 106C43 106 31 99 31 88V62Z" fill="url(#live-swifty-plum)" />
+                    <path d="M60 10C53 15 50 22 51 28L63 27C65 20 64 14 60 10Z" fill="#CA34FF" />
+                    <path d="M71 13C65 17 61 22 60 28L71 29C74 23 74 17 71 13Z" fill="#7436BB" />
+                    <path d="M42 78C42 70 50 66 60 66C70 66 78 70 78 78V92C78 100 70 105 60 105C50 105 42 100 42 92V78Z" fill="#FFFFFF" />
+                    <path d="M62 79L55 88H60L58 96L66 86H61L62 79Z" fill="#7436BB" />
+                    <path d="M30 52C30 35 43 24 60 24C77 24 90 35 90 52" stroke="#C497FF" stroke-width="3.2" stroke-linecap="round" />
+                    <rect x="25" y="47" width="7" height="14" rx="3.5" fill="#0D0D11" />
+                    <rect x="88" y="47" width="7" height="14" rx="3.5" fill="#0D0D11" />
+                    <circle cx="91.5" cy="54" r="2.2" fill="#34D399" />
+                    <rect x="35" y="40" width="50" height="24" rx="12" fill="#0D0D11" stroke="#E5D4FF" stroke-width="1.6" />
+                    <g class="swifty-eyes">
+                      <ellipse cx="48.5" cy="52" rx="4.6" ry="5.4" fill="#FFFFFF" />
+                      <circle id="swifty-pupil-l" cx="49.5" cy="51.2" r="2" fill="#CA34FF" />
+                      <ellipse cx="71.5" cy="52" rx="4.6" ry="5.4" fill="#FFFFFF" />
+                      <circle id="swifty-pupil-r" cx="72.5" cy="51.2" r="2" fill="#CA34FF" />
+                    </g>
+                    <path d="M54 60C56 58.2 64 58.2 66 60L60 69.5L54 60Z" fill="url(#live-swifty-beak)" />
+                  </svg>
+                </button>
+                <h1 id="agent-hero-title">Hello, what are we reviewing <span class="ind-accent">today?</span></h1>
+                <p id="agent-subheading" class="ind-hero-sub">Your personal Swift AI assistant. Ask about pending work, approvals, or delegate tasks.</p>
+                <span id="agent-hero-scope" class="ind-hero-note">Synced with Swift Command Desk</span>
+              </div>
+
+              <!-- Dark Conversation Log (visible once messages exist) -->
+              <div id="agent-chat-log" class="ind-chat-log" hidden></div>
+            </div>
+
+            <!-- Floating Dark Pill Composer + Quick Action Chips Underneath -->
+            <form id="agent-form" class="ind-composer-shell">
+              <div id="agent-staged-files" class="staged-files-bar" style="justify-content:center"></div>
+              <div class="ind-pill-box">
+                <label class="ind-tool-btn" title="Attach File / Capture">
+                  <svg class="icon-svg"><use href="#ic-clip"/></svg>
+                  <input id="agent-file-input" type="file" multiple hidden />
+                </label>
+                <textarea id="agent-input" rows="1" placeholder="Ask Swifty or request an action..."></textarea>
+                <button type="button" id="btn-agent-voice" class="ind-tool-btn" title="Voice Input">
+                  <svg class="icon-svg"><use href="#ic-mic"/></svg>
+                </button>
+                <button type="submit" class="ind-send-circle" title="Send">
+                  <svg class="icon-svg" style="stroke:#fff;stroke-width:2.2"><use href="#ic-arrow-up"/></svg>
+                </button>
+              </div>
+              <div id="agent-chips" class="ind-chips-row"></div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 4: NOTIFICATIONS -->
+        <section id="tab-notifications" class="tab-pane" hidden>
+          <div class="subtabs-row">
+            <div class="subtabs" id="notif-filter-bar">
+              <button type="button" class="subtab-btn active" data-nfilter="all" data-i18n="notif_all">All</button>
+              <button type="button" class="subtab-btn" data-nfilter="unread" data-i18n="notif_unread">Unread</button>
+              <button type="button" class="subtab-btn" data-nfilter="consult" data-i18n="notif_consult">Consultations &amp; Mentions</button>
+              <button type="button" class="subtab-btn" data-nfilter="review" data-i18n="notif_review">Reviews</button>
+            </div>
+            <button type="button" id="btn-mark-all-read" class="btn small" data-i18n="notif_mark_all">Mark all as read</button>
+          </div>
+          <div id="notif-list" class="notif-list"></div>
+        </section>
+
+        <!-- TAB 5: TEAM & PREFERENCES (CLEAN SUB-TABS) -->
+        <section id="tab-team" class="tab-pane" hidden>
+          <div class="subtabs-row">
+            <div class="subtabs" id="team-subtabs">
+              <button type="button" class="subtab-btn active" data-tsub="members" data-i18n="team_tab_overview">Team Members</button>
+              <button type="button" class="subtab-btn" data-tsub="settings" data-i18n="team_tab_settings">My Preferences</button>
+            </div>
+          </div>
+
+          <div id="team-pane-members">
+            <div id="team-cards-grid" class="team-grid"></div>
+          </div>
+
+          <div id="team-pane-settings" class="section-box" style="max-width:680px" hidden>
+            <h4 data-i18n="settings_title">Notification &amp; Account Preferences</h4>
+            <form id="profile-settings-form" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+              <div class="field">
+                <label>Email (Resend Alerts &amp; Digest)</label>
+                <input id="set-email" type="email" required />
+              </div>
+              <div class="field">
+                <label>Default Language</label>
+                <select id="set-lang">
+                  <option value="en">English (California PT)</option>
+                  <option value="es">Español (California PT + Argentina ART)</option>
+                </select>
+              </div>
+              <div class="field" style="grid-column:1 / -1">
+                <label>New Password (Optional, min 10 characters)</label>
+                <input id="set-pass" type="password" placeholder="Leave blank to keep current password" />
+              </div>
+              <div style="grid-column:1 / -1;display:flex;gap:1.5rem;font-size:.86rem">
+                <label style="display:inline-flex;align-items:center;gap:.4rem"><input id="set-alerts" type="checkbox" /> Instant Email Alerts</label>
+                <label style="display:inline-flex;align-items:center;gap:.4rem"><input id="set-digest" type="checkbox" /> Daily 8:30 AM PT Digest</label>
+              </div>
+              <div style="grid-column:1 / -1">
+                <button type="submit" class="btn primary" data-i18n="save_settings">Save Preferences</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 6: CLIENTS & AI RULES (CLEAN SUB-TABS) -->
+        <section id="tab-clients" class="tab-pane" hidden>
+          <div class="subtabs-row">
+            <div class="subtabs" id="clients-subtabs">
+              <button type="button" class="subtab-btn active" data-csub="list" data-i18n="clients_tab_list">Clients</button>
+              <button type="button" class="subtab-btn" data-csub="rules" data-i18n="clients_tab_rules">AI Rules</button>
+            </div>
+            <div style="display:flex;gap:.5rem">
+              <button type="button" id="btn-new-client" class="btn small" data-i18n="add_client_btn">New Client</button>
+              <button type="button" id="btn-new-memory" class="btn small primary" data-i18n="add_memory_btn">New Rule</button>
+            </div>
+          </div>
+
+          <div id="clients-pane-list">
+            <div id="clients-grid" class="team-grid"></div>
+          </div>
+
+          <div id="clients-pane-rules" hidden>
+            <div id="memories-list" class="notif-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 7: EMAILS & DAILY DIGEST -->
+        <section id="tab-outbox" class="tab-pane" hidden>
+          <div class="subtabs-row">
+            <div>
+              <h3 style="font-size:1.02rem" data-i18n="outbox_title">Transactional Emails &amp; Daily 8:30 AM PT Digest</h3>
+              <p style="font-size:.82rem;color:var(--muted);font-weight:400" data-i18n="outbox_sub">Key notifications send instant email alerts. Trigger or inspect the Daily Digest below.</p>
+            </div>
+            <button type="button" id="btn-run-digest" class="btn primary small" data-i18n="btn_run_digest">Run Daily Digest</button>
+          </div>
+          <div id="outbox-table" class="data-table-wrap"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- MODAL: CREATE NEW ACTIVITY -->
+    <div id="modal-new-act" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="modal_new_title">New Activity</h3>
+          <button type="button" class="close-x" data-close="modal-new-act">×</button>
+        </div>
+        <form id="form-new-act" style="display:flex;flex-direction:column;gap:.85rem">
+          <div class="field">
+            <label data-i18n="field_title">Title</label>
+            <input id="na-title" required placeholder="Design 3 Meta Ad creatives / Check GHL UTMs..." />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem">
+            <div class="field">
+              <label data-i18n="field_client">Client</label>
+              <select id="na-client"></select>
+            </div>
+            <div class="field">
+              <label data-i18n="field_assignee">Assignee</label>
+              <select id="na-assignee"></select>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem">
+            <div class="field">
+              <label data-i18n="field_priority">Priority</label>
+              <select id="na-priority">
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-i18n="field_due">Due Date</label>
+              <input id="na-due" type="date" />
+            </div>
+          </div>
+          <div class="field">
+            <label data-i18n="field_collabs">Collaborators</label>
+            <div id="na-collabs-wrap" style="display:flex;gap:.9rem;flex-wrap:wrap;font-size:.85rem"></div>
+          </div>
+          <div class="field">
+            <label data-i18n="field_desc">Instructions &amp; Links</label>
+            <textarea id="na-desc" rows="4" placeholder="Instructions, links, or Ctrl+V to paste screenshot..."></textarea>
+          </div>
+          <div>
+            <div id="na-staged-files" class="staged-files-bar"></div>
+            <label class="custom-file-label">
+              <svg class="icon-svg"><use href="#ic-clip"/></svg>
+              <span data-i18n="choose_files">Upload File</span>
+              <input id="na-file-input" type="file" multiple hidden />
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:.6rem;margin-top:.35rem">
+            <button type="button" class="btn" data-close="modal-new-act" data-i18n="btn_cancel">Cancel</button>
+            <button type="submit" class="btn primary" data-i18n="btn_create">Create Activity</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: ACTIVITY DETAIL (CLEAN INTERNAL TABS: OVERVIEW | THREAD | FILES & LINKS) -->
+    <div id="modal-act-detail" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.4rem">
+              <span id="ad-client" class="client-tag">Client</span>
+              <span id="ad-prio" class="prio-badge prio-normal">Normal</span>
+              <span id="ad-waiting" class="waiting-pill" hidden></span>
+            </div>
+            <h2 id="ad-title" style="font-size:1.25rem;line-height:1.3">Activity Title</h2>
+            <div id="ad-translated-head" class="translated-box" hidden></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:.45rem">
+            <button type="button" id="btn-translate-act" class="btn small">
+              <svg class="icon-svg"><use href="#ic-globe"/></svg>
+              <span data-i18n="translate_btn">Translate</span>
+            </button>
+            <button type="button" class="close-x" data-close="modal-act-detail">×</button>
+          </div>
+        </div>
+
+        <div id="ad-seda-review" class="review-banner" hidden>
+          <div>
+            <strong style="color:var(--brand);display:block;font-size:.9rem" data-i18n="seda_review_box">Awaiting Director Approval</strong>
+            <span style="font-size:.8rem;color:var(--muted)">Approve to complete and notify the assignee, or request adjustments.</span>
+          </div>
+          <div style="display:flex;gap:.5rem">
+            <button type="button" id="btn-seda-approve" class="btn small ok" data-i18n="btn_approve_done">Approve &amp; Complete</button>
+            <button type="button" id="btn-seda-changes" class="btn small danger" data-i18n="btn_request_changes">Request Changes</button>
+          </div>
+        </div>
+
+        <!-- Modal Tabs to prevent crowded vertical stacking -->
+        <div class="subtabs" id="ad-modal-tabs" style="margin-bottom:1.1rem;border-bottom:1px solid var(--border);width:100%;padding-bottom:.45rem">
+          <button type="button" class="subtab-btn active" data-adtab="overview">Details &amp; Thread</button>
+          <button type="button" class="subtab-btn" data-adtab="assets">Files &amp; Links (<span id="ad-assets-count">0</span>)</button>
+        </div>
+
+        <div id="ad-pane-overview">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;margin-bottom:1rem">
+            <div class="field">
+              <label>Status</label>
+              <select id="ad-status-select">
+                <option value="todo">To Do / Por Hacer</option>
+                <option value="in_progress">In Progress / En Proceso</option>
+                <option value="blocked">Consultation / En Consulta</option>
+                <option value="in_review">In Review / En Revisión</option>
+                <option value="done">Completed / Terminado</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Assignee</label>
+              <select id="ad-assignee-select"></select>
+            </div>
+            <div class="field">
+              <label>Priority</label>
+              <select id="ad-prio-select">
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="normal">Normal</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Collaborators</label>
+              <div id="ad-collabs-text" style="font-size:.84rem;padding:.55rem 0;color:var(--muted)">—</div>
+            </div>
+          </div>
+
+          <p id="ad-desc" style="white-space:pre-line;font-size:.91rem;color:var(--text);padding:.85rem 1rem;background:var(--bg);border:1px solid var(--border);border-radius:8px;margin-bottom:.9rem"></p>
+
+          <div id="ad-seen-strip" class="seen-strip"></div>
+
+          <div class="section-box">
+            <h4 data-i18n="thread_title">Coordination Thread</h4>
+            <div id="ad-thread-list" class="thread-list"></div>
+
+            <form id="form-thread-msg">
+              <div class="mode-tabs" id="thread-mode-tabs">
+                <button type="button" class="mode-tab active" data-mkind="comment" data-i18n="mode_comment">Comment</button>
+                <button type="button" class="mode-tab" data-mkind="consult" data-i18n="mode_consult">Consult Teammate</button>
+                <button type="button" class="mode-tab" data-mkind="handoff" data-i18n="mode_handoff">Hand Off Stage</button>
+                <button type="button" class="mode-tab" data-mkind="review" id="tab-send-review" data-i18n="mode_review">Submit for Review</button>
+              </div>
+              <div id="thread-target-wrap" style="margin-bottom:.6rem" hidden>
+                <label style="font-size:.75rem;font-weight:600;margin-right:.45rem" data-i18n="target_teammate">Teammate:</label>
+                <select id="thread-target-select" style="border:1px solid var(--border);border-radius:6px;padding:.35rem .6rem;font-size:.84rem"></select>
+              </div>
+              <div id="thread-staged-files" class="staged-files-bar"></div>
+              <div class="composer-row">
+                <textarea id="thread-body" rows="2" required data-i18n-ph="msg_ph" placeholder="Write an update or mention @seda @gabriel @giuliano @diego..."></textarea>
+                <button type="submit" class="btn primary" data-i18n="post_btn">Send</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div id="ad-pane-assets" hidden>
+          <div class="section-box" style="margin-bottom:1rem">
+            <h4 data-i18n="key_links">Pinned Links</h4>
+            <div id="ad-links-list" class="links-list"></div>
+            <form id="form-add-link" style="display:flex;gap:.5rem">
+              <input id="ad-new-link" type="url" required style="flex:1;border:1px solid var(--border);border-radius:7px;padding:.48rem .75rem;font-size:.85rem" data-i18n-ph="add_link_ph" placeholder="Paste Figma, Canva, Drive, GitHub, GHL or Staging URL..." />
+              <button type="submit" class="btn small" data-i18n="add_link_btn">Add Link</button>
+            </form>
+          </div>
+
+          <div class="section-box">
+            <h4 data-i18n="files_title">Documents &amp; Captures (R2)</h4>
+            <div id="ad-files-grid" class="files-grid"></div>
+            <div style="display:flex;align-items:center;gap:.65rem;flex-wrap:wrap">
+              <select id="ad-file-cat" style="border:1px solid var(--border);border-radius:7px;padding:.46rem .65rem;font-size:.8rem">
+                <option value="deliverable" data-i18n="cat_deliverable">Deliverable</option>
+                <option value="reference" data-i18n="cat_reference">Reference</option>
+                <option value="screenshot" data-i18n="cat_screenshot">Screenshot</option>
+              </select>
+              <label class="custom-file-label">
+                <svg class="icon-svg"><use href="#ic-clip"/></svg>
+                <span data-i18n="choose_files">Upload File</span>
+                <input id="ad-file-input" type="file" multiple hidden />
+              </label>
+              <span style="font-size:.76rem;color:var(--muted)" data-i18n="paste_hint">Press Ctrl+V to paste a screenshot from clipboard.</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1.15rem">
+          <button type="button" id="btn-delete-act" class="btn small danger" data-i18n="btn_delete">Delete</button>
+          <button type="button" class="btn small" data-close="modal-act-detail">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: DIRECT ALERT -->
+    <div id="modal-ping" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="btn_direct_ping">Send Alert</h3>
+          <button type="button" class="close-x" data-close="modal-ping">×</button>
+        </div>
+        <form id="form-ping" style="display:flex;flex-direction:column;gap:.85rem">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem">
+            <div class="field">
+              <label data-i18n="target_teammate">Teammate</label>
+              <select id="ping-recipient"></select>
+            </div>
+            <div class="field">
+              <label data-i18n="field_priority">Priority</label>
+              <select id="ping-priority">
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+                <option value="normal">Normal</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Subject</label>
+            <input id="ping-subject" required placeholder="Quick check / Asset request..." />
+          </div>
+          <div class="field">
+            <label>Message</label>
+            <textarea id="ping-body" rows="3" required placeholder="Delivers via Notification Center, Push, and Email..."></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:.55rem">
+            <button type="button" class="btn" data-close="modal-ping" data-i18n="btn_cancel">Cancel</button>
+            <button type="submit" class="btn primary" data-i18n="post_btn">Send</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: EMAIL HTML PREVIEW -->
+    <div id="modal-email-preview" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="ep-subject">Email Preview</h3>
+          <button type="button" class="close-x" data-close="modal-email-preview">×</button>
+        </div>
+        <iframe id="ep-frame" title="Email HTML Preview" style="width:100%;height:480px;border:1px solid var(--border);border-radius:8px"></iframe>
+      </div>
+    </div>
+
+    <!-- MODAL: WHATSAPP MESSAGE RECEIPT INFO -->
+    <div id="modal-wa-info" class="modal-backdrop" hidden>
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <h3 data-i18n="wa_msg_info">Message Receipt Info</h3>
+          <button type="button" class="close-x" data-close="modal-wa-info">×</button>
+        </div>
+        <div id="wa-info-bubble-preview" style="background:var(--wa-canvas);padding:14px 16px;border-radius:9px;margin-bottom:1rem"></div>
+        <div id="wa-info-lists"></div>
+      </div>
+    </div>
+
+    <div id="toast-stack" class="toast-stack"></div>
+    <script type="module" src="/ops/app.js"></script>
+  </body>
+</html>

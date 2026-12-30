@@ -1,0 +1,67 @@
+/* Swift Command Desk — PWA Service Worker (Web Push + Deep-Link Focus) */
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Swift Command Desk',
+    body: 'New agency update',
+    url: '/',
+    activityId: '',
+  };
+  if (event.data) {
+    try {
+      payload = { ...payload, ...event.data.json() };
+    } catch {
+      payload.body = event.data.text();
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'Swift Command Desk', {
+      body: payload.body || '',
+      icon: '/media/cropped-swift-512-192x192.jpg',
+      badge: '/media/cropped-swift-512-192x192.jpg',
+      tag: payload.id || `swift-ops-${Date.now()}`,
+      data: { url: payload.url || '/', activityId: payload.activityId || '' },
+    })
+  );
+});
+
+self.addEventListener('message', (event) => {
+  const msg = event.data || {};
+  if (msg.type === 'SHOW_LOCAL_NOTIFICATION') {
+    self.registration.showNotification(msg.title || 'Swift Command Desk', {
+      body: msg.body || '',
+      icon: '/media/cropped-swift-512-192x192.jpg',
+      tag: msg.tag || `swift-local-${Date.now()}`,
+      data: { url: msg.url || '/', activityId: msg.activityId || '' },
+    });
+  }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || '/';
+  const activityId = event.notification.data?.activityId || '';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({ type: 'OPEN_ACTIVITY', activityId });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
