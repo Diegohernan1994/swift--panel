@@ -114,8 +114,15 @@ export async function onRequest(context) {
     return jsonResponse(request, 503, { ok: false, error: 'Cloudflare D1 database binding (DB) is missing.' });
   }
 
-  await ensureSeeded(db, env);
-  await ensureGeneralChatTables(db);
+  try {
+    await ensureSeeded(db, env);
+    await ensureGeneralChatTables(db);
+  } catch (err) {
+    return jsonResponse(request, 500, {
+      ok: false,
+      error: 'Database initialization failed: ' + String(err?.message || err),
+    });
+  }
   const localSwitchEnabled = env?.REQUIRE_LOGIN !== '1';
 
   const group = segments[0] || '';
