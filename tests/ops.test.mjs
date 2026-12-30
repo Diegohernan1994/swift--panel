@@ -139,11 +139,22 @@ test('Desk isolation, cross-agent consultation, handoffs, R2 files, read receipt
   });
   assert.equal((await appRes.json()).activity.status, 'done');
 
-  // 7. Conversational AI Agent proposal flow + Daily Digest email outbox
+  // 7. Conversational AI Agent Intake Gate (asks missing details first, then proposes once complete)
+  const partialTurnRes = await seda.req('/api/ops/agent/chat', {
+    method: 'POST',
+    body: {
+      prompt: 'Assign Giuliano to launch Google Ads remarketing for Exodus Remodeling',
+      lang: 'en',
+    },
+  });
+  assert.equal(partialTurnRes.status, 200);
+  const partialTurn = await partialTurnRes.json();
+  assert.equal(partialTurn.assistant_message.proposal, null, 'Should ask for missing urgency/due date/details first');
+
   const chatTurnRes = await seda.req('/api/ops/agent/chat', {
     method: 'POST',
     body: {
-      prompt: 'Assign Giuliano to launch Google Ads remarketing for Exodus Remodeling tomorrow urgent',
+      prompt: 'Assign Giuliano to launch Google Ads remarketing for Exodus Remodeling tomorrow urgent — include retargeting audiences and check https://app.gohighlevel.com/',
       lang: 'en',
     },
   });

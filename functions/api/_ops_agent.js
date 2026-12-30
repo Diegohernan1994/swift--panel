@@ -416,23 +416,64 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
     }
   }
 
-  // 6. Create / Assign a new Activity (default action when describing new work or "assign...")
+  // 6. Create / Assign a new Activity (with Smart Conversational Intake Gate when key details are missing)
   if (
     /(assign|asign|crea|create|nueva tarea|new task|necesito que|please have|add task|armar|diseñar|design|fix|arreglar)/i.test(
       lower
     ) ||
     fileIds.length > 0
   ) {
+    const skipGate = /(creala asi|creala así|as[ií] est[aá] bien|create it as[- ]?is|sin mas detalles|sin más detalles|confirmar igual|as-is)/i.test(lower);
+    const hasPriority = /(urgent|urgente|asap|hoy mismo|high|alta|importante|normal|media|medium|low|baja)/i.test(lower);
+    const hasDue = /(tomorrow|mañana|today|hoy|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo|monday|tuesday|wednesday|thursday|friday|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}|esta semana|this week|next week)/i.test(lower);
+    const hasDetails = question.trim().length >= 90 || fileIds.length > 0 || /https?:\/\//i.test(question);
+
     const assignee = detectTargetMember(question, '') || (actor.role === 'admin' ? 'diego' : actor.id);
     const client = detectClientFromList(question, clients);
     const priority = /urgent|urgente|asap|hoy mismo/i.test(lower)
       ? 'urgent'
-      : /high|alta|importante|tomorrow|mañana/i.test(lower)
+      : /high|alta|importante/i.test(lower)
       ? 'high'
+      : /low|baja/i.test(lower)
+      ? 'low'
       : 'normal';
     const dueAt = /tomorrow|mañana/i.test(lower)
       ? new Date(Date.now() + 24 * 3600 * 1000).toISOString()
-      : new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+      : /today|hoy/i.test(lower)
+      ? new Date(Date.now() + 4 * 3600 * 1000).toISOString()
+      : '';
+
+    const missing = [];
+    if (!hasPriority) {
+      missing.push(isEn ? '- Priority / urgency (Urgent, High, Normal, or Low)?' : '- ¿Nivel de urgencia/prioridad (Urgente, Alta, Normal o Baja)?');
+    }
+    if (!hasDue) {
+      missing.push(isEn ? '- Exact due date or time?' : '- ¿Fecha u hora exacta de entrega?');
+    }
+    if (!hasDetails) {
+      missing.push(
+        isEn
+          ? '- Briefing details (copy, dimensions, links, or paste a reference screenshot with Ctrl+V)?'
+          : '- ¿Detalles del pedido (copy, medidas, referencias, enlaces o captura pegada con Ctrl+V)?'
+      );
+    }
+
+    if (!skipGate && missing.length > 0) {
+      const reply = isEn
+        ? [
+            `Got it! Before I assign this to @${assignee} (${client.name}), could you confirm:`,
+            ...missing,
+            '',
+            `(Or reply "create it as-is" if you want me to send the confirmation card right away.)`,
+          ].join('\n')
+        : [
+            `¡Entendido! Antes de asignarle esta tarea a @${assignee} (${client.name}), confirmame:`,
+            ...missing,
+            '',
+            `(También podés responder "creala así" si querés que genere la tarjeta de confirmación ya mismo.)`,
+          ].join('\n');
+      return { reply, proposal: null };
+    }
 
     const cleanTitle = sanitizeText(
       question
@@ -441,14 +482,15 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
       160
     );
 
+    const dueLabel = dueAt ? fmtDualShort(dueAt) : isEn ? 'Not specified' : 'Sin definir';
     return {
       reply: isEn
-        ? `I drafted a new activity for @${assignee} under ${client.name} (${priority.toUpperCase()} priority). Review and confirm to assign & send notifications:`
-        : `Preparé una nueva actividad para @${assignee} en el cliente ${client.name} (prioridad ${priority.toUpperCase()}). Revisá y confirmá para asignarla y disparar notificaciones:`,
+        ? `Ready! I drafted this activity for @${assignee} under ${client.name} (${priority.toUpperCase()} priority, due: ${dueLabel}). Review and confirm below:`
+        : `¡Listo! Preparé la actividad para @${assignee} en ${client.name} (prioridad ${priority.toUpperCase()}, entrega: ${dueLabel}). Revisá y confirmá abajo:`,
       proposal: {
         action: 'create_activity',
-        summary_en: `Create activity for @${assignee} [${client.name}]: "${cleanTitle}" (${priority.toUpperCase()})`,
-        summary_es: `Crear actividad para @${assignee} [${client.name}]: "${cleanTitle}" (${priority.toUpperCase()})`,
+        summary_en: `Create activity for @${assignee} [${client.name}]: "${cleanTitle}" | Priority: ${priority.toUpperCase()} | Due: ${dueLabel}`,
+        summary_es: `Crear actividad para @${assignee} [${client.name}]: "${cleanTitle}" | Prioridad: ${priority.toUpperCase()} | Entrega: ${dueLabel}`,
         params: {
           assignee_id: assignee,
           client_id: client.id,
@@ -517,10 +559,15 @@ export async function runAgentTurn(db, env, actor, promptText, uiLang = '', file
   let proposalObj = null;
 
   const apiKey = env?.OPENAI_API_KEY ? String(env.OPENAI_API_KEY).trim() : '';
+  const replyLang = detectTextLanguage(cleanPrompt, lang);
+  const nameOf = (id) => (team || []).find((t) => t.id === id)?.full_name || id || 'none';
   if (apiKey) {
     try {
-      const systemPrompt = `You are "${lang === 'en' ? actor.agent_name_en : actor.agent_name_es}", the internal AI operations agent for ${actor.full_name} (${actor.role === 'admin' ? 'Owner & Director of Swift Ad Solutions — sees 100% of agency' : actor.title_en + ' — sees ONLY their own and shared tasks, and can coordinate with teammates'}).
-Respond in ${lang === 'en' ? 'English' : 'Spanish'}. Keep answers concise, warm, and operational.
+      const nowDual = fmtDualShort(now);
+      const systemPrompt = `You are "${replyLang === 'en' ? actor.agent_name_en : actor.agent_name_es}", the internal AI operations agent for ${actor.full_name} (${actor.role === 'admin' ? 'Owner & Director of Swift Ad Solutions — sees 100% of agency' : actor.title_en + ' — sees ONLY their own and shared tasks, and can coordinate with teammates'}).
+Current date/time: ${nowDual} (UTC: ${now}).
+Respond in ${replyLang === 'en' ? 'English' : 'Spanish'} (matching the user's message language!). Keep answers concise, warm, clear, and without emojis.
+
 Team IDs:
 - seda (Owner/Director, approves work, assigns to anyone)
 - gabriel (Designer: ads, branding, visuals)
@@ -528,22 +575,47 @@ Team IDs:
 - diego (AI, Web Dev, Astro, WordPress, webhooks & maintenance)
 
 Clients: ${(clients || []).map((c) => `${c.id}:${c.name}`).join(' | ')}
-Client Memories: ${(memories || []).map((m) => `[${m.client_name}] ${m.fact}`).join(' ; ')}
+Client Memories: ${(memories || []).map((m) => `[${m.client_name}] ${m.fact}`).join(' ; ') || 'none'}
+
 Visible Activities (${visibleActivities.length}):
 ${visibleActivities
   .slice(0, 25)
-  .map((a) => `- id=${a.id} | client=${a.client_name} | title="${a.title}" | assignee=${a.assignee_id} | status=${a.status} | priority=${a.priority} | waiting_on=${a.waiting_on_id || 'none'}`)
-  .join('\n')}
+  .map((a) => `- id=${a.id} | client=${a.client_name} | title="${a.title}" | assignee=${nameOf(a.assignee_id)} (${a.assignee_id}) | status=${a.status} | priority=${a.priority} | due=${a.due_at || 'none'} | approved_by=${a.approved_by ? nameOf(a.approved_by) : 'none'} | completed_at=${a.completed_at ? fmtDualShort(a.completed_at) : 'none'} | waiting_on=${a.waiting_on_id || 'none'}`)
+  .join('\n') || '- none'}
+
+Unread Notifications for ${actor.full_name} (${unreadCount}):
+${(unreadNotifs || []).slice(0, 10).map((n) => `- ${replyLang === 'en' ? n.title_en : n.title_es} (${fmtDualShort(n.created_at)})`).join('\n') || '- none'}
+
+Latest Messages in General Agency Chat (${(recentGeneralChat || []).length}):
+${(recentGeneralChat || []).slice().reverse().map((m) => `- ${m.author_name} (#${m.channel}): "${replyLang === 'en' ? m.body_en || m.body : m.body_es || m.body}"`).join('\n') || '- none'}
+
+Recent Uploaded Files (${recentFiles.length}):
+${recentFiles.slice(0, 10).map((f) => `- ${f.filename} (${f.category}, uploaded by ${f.uploader_name})`).join('\n') || '- none'}
+
+MANDATORY TASK-INTAKE RULE (CRITICAL!):
+When the user asks to create or assign a NEW activity ("create_activity"):
+- DO NOT emit a proposal immediately if ANY important detail is missing from the conversation so far!
+- Check these 4 details:
+  1. Assignee & Client (which teammate & which client?)
+  2. Urgency / Priority (urgent, high, normal, or low?)
+  3. Exact Due Date / Time (today, tomorrow, specific date/time?)
+  4. Order details / briefing (copy, formats/sizes, objective, reference links, screenshots, or collaborators?)
+- If ANY of (2), (3), or (4) is missing AND the user has NOT explicitly said "create it as-is" / "creala así" / "sin más detalles":
+  - Set "proposal": null
+  - Briefly confirm what you already captured, then ask a concise bulleted list ONLY for the missing details (also reminding them they can paste screenshots with Ctrl+V or reply "creala así" / "create it as-is" to skip).
+- Once the user replies with those details (or asks to proceed as-is), emit the COMPLETE "create_activity" proposal with full description, accurate priority, exact ISO due_at date, and a clear summary showing assignee, client, priority, and due date in BOTH summary_en and summary_es!
+
+You DO have full access to General Chat messages, unread notifications, uploaded files, approvals, and activities listed above — NEVER claim you lack access to them.
 
 Return STRICT JSON:
 {
   "reply": "string response to user",
   "proposal": null OR {
     "action": "create_activity" | "update_status" | "send_consultation" | "handoff_activity" | "direct_ping" | "save_client_memory",
-    "summary_en": "short confirmation summary in English",
-    "summary_es": "short confirmation summary in Spanish",
+    "summary_en": "short confirmation summary in English (include assignee, client, priority, due date)",
+    "summary_es": "short confirmation summary in Spanish (include assignee, client, priority, due date)",
     "params": {
-      // For create_activity: { "assignee_id": "gabriel|giuliano|diego|seda", "client_id": "cli_...", "client_name": "...", "title": "...", "description": "...", "priority": "urgent|high|normal|low", "due_at": "ISO or empty" }
+      // For create_activity: { "assignee_id": "gabriel|giuliano|diego|seda", "client_id": "cli_...", "client_name": "...", "title": "...", "description": "complete briefing with all details collected", "priority": "urgent|high|normal|low", "due_at": "ISO-8601 string or YYYY-MM-DD", "collaborators": [] }
       // For update_status: { "activity_id": "act_...", "status": "todo|in_progress|blocked|in_review|done", "note": "..." }
       // For send_consultation: { "activity_id": "act_...", "target_member_id": "seda|gabriel|giuliano|diego", "body": "..." }
       // For handoff_activity: { "activity_id": "act_...", "target_member_id": "seda|gabriel|giuliano|diego", "body": "..." }
@@ -567,8 +639,8 @@ Return STRICT JSON:
         },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
-          temperature: 0.2,
-          max_tokens: 650,
+          temperature: 0.25,
+          max_tokens: 800,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: systemPrompt },
@@ -576,7 +648,7 @@ Return STRICT JSON:
             { role: 'user', content: cleanPrompt },
           ],
         }),
-        signal: AbortSignal.timeout(16000),
+        signal: AbortSignal.timeout(18000),
       });
 
       if (res.ok) {

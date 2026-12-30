@@ -559,6 +559,10 @@ function paintActivityModal() {
   $('ad-assignee-select').value = a.assignee_id;
   $('ad-assignee-select').disabled = state.me.role !== 'admin' && a.assignee_id !== state.me.id;
   $('ad-prio-select').value = a.priority;
+  const dueEl = $('ad-due-input');
+  if (dueEl) {
+    dueEl.value = a.due_at ? String(a.due_at).slice(0, 10) : '';
+  }
   $('ad-collabs-text').textContent = a.collaborators?.length
     ? a.collaborators.map((id) => `@${id}`).join(', ')
     : state.lang === 'en'
@@ -1673,16 +1677,18 @@ function bindEvents() {
     }
   });
 
-  ['ad-status-select', 'ad-assignee-select', 'ad-prio-select'].forEach((id) => {
-    $(id).addEventListener('change', async () => {
+  ['ad-status-select', 'ad-assignee-select', 'ad-prio-select', 'ad-due-input'].forEach((id) => {
+    $(id)?.addEventListener('change', async () => {
       if (!state.openActivityId) return;
       try {
+        const dueVal = $('ad-due-input')?.value || '';
         await api(`/api/ops/activities/${encodeURIComponent(state.openActivityId)}`, {
           method: 'PATCH',
           body: {
             status: $('ad-status-select').value,
             assignee_id: $('ad-assignee-select').value,
             priority: $('ad-prio-select').value,
+            due_at: dueVal ? `${dueVal}T17:00:00-08:00` : '',
           },
         });
         toast(state.lang === 'en' ? 'Activity updated' : 'Actividad actualizada');
