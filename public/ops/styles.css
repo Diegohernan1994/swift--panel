@@ -1692,13 +1692,6 @@ button { cursor: pointer; }
     min-height: 36px;
     height: 36px;
   }
-  .notif-float-bubble {
-    left: .75rem;
-    right: .75rem;
-    bottom: auto;
-    top: 4.5rem;
-    max-width: none;
-  }
 }
 
 /* Floating Notification Bubble (Clean, Zero Emojis, Zero Sidebars) */
@@ -1788,3 +1781,17 @@ button { cursor: pointer; }
   flex-shrink: 0;
 }
 .notif-float-close:hover { background: #e5e7ef; color: var(--text); }
+
+@media (max-width: 760px) {
+  .notif-float-bubble {
+    left: .6rem;
+    right: .6rem;
+    top: calc(.5rem + env(safe-area-inset-top));
+    bottom: auto;
+    height: auto;
+    max-width: none;
+    border-radius: 14px;
+    padding: .55rem .65rem .55rem .8rem;
+    box-shadow: 0 10px 28px rgba(17, 16, 21, .26);
+  }
+}
