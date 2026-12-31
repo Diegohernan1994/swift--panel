@@ -324,9 +324,29 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
     };
   }
 
-  // 3. Consultation / Direct Ping to another teammate
-  if (/(pregunt|consult|ask|avis|notific|ping|decile a|tell )/i.test(lower) && !/(assign|asign|crea nueva|create task)/i.test(lower)) {
+  // 3. Consultation / Direct Ping / Message to another teammate
+  if (
+    /(pregunt|consult|ask|avis|notific|ping|decile a|tell |mandar|mandale|enviar|enviale|escribir|escribile|mensaje|message|send )/i.test(
+      lower
+    ) &&
+    !/(assign|asign|crea nueva|create task|nueva actividad|new activity)/i.test(lower)
+  ) {
     const target = detectTargetMember(question, actor.id) || (actor.id === 'seda' ? 'diego' : 'seda');
+    const strippedContent = question
+      .replace(
+        /\b(hola|swifty|quiero|necesito|podes|podés|puedes|por favor|mandar|mandarle|mandale|enviar|enviarle|enviale|escribir|escribirle|escribile|un|una|el|la|mensaje|aviso|notificacion|notificación|message|send|to|a|para|seda|gabriel|giuliano|diego)\b/gi,
+        ' '
+      )
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+    if (strippedContent.length < 4) {
+      return {
+        reply: isEn
+          ? `What message would you like me to send to @${target}? Tell me the text and I'll prepare the confirmation right away.`
+          : `¿Qué mensaje querés que le envíe a @${target}? Decime el texto y te preparo la confirmación al instante.`,
+        proposal: null,
+      };
+    }
     const matchedAct = findMatchingActivity(question, visibleActivities);
     if (matchedAct) {
       return {
@@ -606,6 +626,7 @@ When the user asks to create or assign a NEW activity ("create_activity"):
 - Once the user replies with those details (or asks to proceed as-is), emit the COMPLETE "create_activity" proposal with full description, accurate priority, exact ISO due_at date, and a clear summary showing assignee, client, priority, and due date in BOTH summary_en and summary_es!
 
 You DO have full access to General Chat messages, unread notifications, uploaded files, approvals, and activities listed above — NEVER claim you lack access to them.
+If the user says they want to send a message or alert to a teammate (e.g. "Quiero mandar un mensaje a Gabriel") without giving the message body yet, ask concisely what message they want to send to that teammate ("proposal": null). Once they reply with the message text, emit a "direct_ping" proposal.
 
 Return STRICT JSON:
 {
