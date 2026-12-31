@@ -1317,6 +1317,12 @@ function scrollAgentToLatest({ smooth = false } = {}) {
   });
 }
 
+function formatAgentMarkdown(str) {
+  return esc(str)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,.1);padding:1px 5px;border-radius:4px">$1</code>');
+}
+
 function renderAgentView({ scrollSmooth = false } = {}) {
   const chipsEl = $('agent-chips');
   const chips = buildDynamicPromptChips();
@@ -1401,7 +1407,7 @@ function renderAgentView({ scrollSmooth = false } = {}) {
             </div>`;
         }
       }
-      return `<div class="chat-msg ${esc(m.role)}">${esc(m.body)}${propHtml}</div>`;
+      return `<div class="chat-msg ${esc(m.role)}">${m.role === 'assistant' ? formatAgentMarkdown(m.body) : esc(m.body)}${propHtml}</div>`;
     })
     .join('');
 

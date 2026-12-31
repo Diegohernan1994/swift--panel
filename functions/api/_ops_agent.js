@@ -11,6 +11,7 @@ import {
   canMemberAccessActivity,
   createActivityRecord,
   createNotificationAndDeliver,
+  makeDmChannelId,
   safeJsonParse,
   TEAM_IDS,
   VALID_PRIORITIES,
@@ -579,113 +580,240 @@ export async function runAgentTurn(db, env, actor, promptText, uiLang = '', file
   let proposalObj = null;
 
   const apiKey = env?.OPENAI_API_KEY ? String(env.OPENAI_API_KEY).trim() : '';
+  const modelName = (env?.OPENAI_MODEL ? String(env.OPENAI_MODEL).trim() : '') || 'gpt-4o-mini';
   const replyLang = detectTextLanguage(cleanPrompt, lang);
   const nameOf = (id) => (team || []).find((t) => t.id === id)?.full_name || id || 'none';
   if (apiKey) {
-    try {
-      const nowDual = fmtDualShort(now);
-      const systemPrompt = `You are "${replyLang === 'en' ? actor.agent_name_en : actor.agent_name_es}", the internal AI operations agent for ${actor.full_name} (${actor.role === 'admin' ? 'Owner & Director of Swift Ad Solutions — sees 100% of agency' : actor.title_en + ' — sees ONLY their own and shared tasks, and can coordinate with teammates'}).
+    const nowDual = fmtDualShort(now);
+    const systemPrompt = `You are "${replyLang === 'en' ? actor.agent_name_en : actor.agent_name_es}", a smart, natural, ChatGPT-like AI assistant built into Swift Command Desk for ${actor.full_name} (${actor.role === 'admin' ? 'Owner & Director of Swift Ad Solutions — full 360 agency visibility' : actor.title_en + ' — sees their own and shared tasks and can coordinate with teammates'}).
 Current date/time: ${nowDual} (UTC: ${now}).
-Respond in ${replyLang === 'en' ? 'English' : 'Spanish'} (matching the user's message language!). Keep answers concise, warm, clear, and without emojis.
 
-Team IDs:
+CONVERSATION STYLE:
+- Talk naturally, warmly, and intelligently like ChatGPT — understand voice dictation, informal phrasing, follow-ups, general questions, brainstorming, copywriting, translations, technical help, and agency coordination effortlessly.
+- Always respond in ${replyLang === 'en' ? 'English' : 'Spanish'} (matching the user's message). Keep replies clear, helpful, and without emojis.
+- You HAVE full access to the live workspace data below (activities, notifications, General Chat, files, approvals) — never say you lack access to them.
+- ONLY call a tool when the user wants to execute an actual workspace action AND you have the required details. Never call a tool prematurely if key details are missing — just ask naturally in plain conversation!
+
+TEAM:
 - seda (Owner/Director, approves work, assigns to anyone)
 - gabriel (Designer: ads, branding, visuals)
 - giuliano (Client CRM, GoHighLevel & Paid Ads)
 - diego (AI, Web Dev, Astro, WordPress, webhooks & maintenance)
 
-Clients: ${(clients || []).map((c) => `${c.id}:${c.name}`).join(' | ')}
-Client Memories: ${(memories || []).map((m) => `[${m.client_name}] ${m.fact}`).join(' ; ') || 'none'}
+CLIENTS: ${(clients || []).map((c) => `${c.id}:${c.name}`).join(' | ')}
+CLIENT RULES: ${(memories || []).map((m) => `[${m.client_name}] ${m.fact}`).join(' ; ') || 'none'}
 
-Visible Activities (${visibleActivities.length}):
+VISIBLE ACTIVITIES (${visibleActivities.length}):
 ${visibleActivities
   .slice(0, 25)
   .map((a) => `- id=${a.id} | client=${a.client_name} | title="${a.title}" | assignee=${nameOf(a.assignee_id)} (${a.assignee_id}) | status=${a.status} | priority=${a.priority} | due=${a.due_at || 'none'} | approved_by=${a.approved_by ? nameOf(a.approved_by) : 'none'} | completed_at=${a.completed_at ? fmtDualShort(a.completed_at) : 'none'} | waiting_on=${a.waiting_on_id || 'none'}`)
   .join('\n') || '- none'}
 
-Unread Notifications for ${actor.full_name} (${unreadCount}):
+UNREAD NOTIFICATIONS FOR ${actor.full_name} (${unreadCount}):
 ${(unreadNotifs || []).slice(0, 10).map((n) => `- ${replyLang === 'en' ? n.title_en : n.title_es} (${fmtDualShort(n.created_at)})`).join('\n') || '- none'}
 
-Latest Messages in General Agency Chat (${(recentGeneralChat || []).length}):
+LATEST GENERAL CHAT (${(recentGeneralChat || []).length}):
 ${(recentGeneralChat || []).slice().reverse().map((m) => `- ${m.author_name} (#${m.channel}): "${replyLang === 'en' ? m.body_en || m.body : m.body_es || m.body}"`).join('\n') || '- none'}
 
-Recent Uploaded Files (${recentFiles.length}):
+RECENT FILES (${recentFiles.length}):
 ${recentFiles.slice(0, 10).map((f) => `- ${f.filename} (${f.category}, uploaded by ${f.uploader_name})`).join('\n') || '- none'}
 
-MANDATORY TASK-INTAKE RULE (CRITICAL!):
-When the user asks to create or assign a NEW activity ("create_activity"):
-- DO NOT emit a proposal immediately if ANY important detail is missing from the conversation so far!
-- Check these 4 details:
-  1. Assignee & Client (which teammate & which client?)
-  2. Urgency / Priority (urgent, high, normal, or low?)
-  3. Exact Due Date / Time (today, tomorrow, specific date/time?)
-  4. Order details / briefing (copy, formats/sizes, objective, reference links, screenshots, or collaborators?)
-- If ANY of (2), (3), or (4) is missing AND the user has NOT explicitly said "create it as-is" / "creala así" / "sin más detalles":
-  - Set "proposal": null
-  - Briefly confirm what you already captured, then ask a concise bulleted list ONLY for the missing details (also reminding them they can paste screenshots with Ctrl+V or reply "creala así" / "create it as-is" to skip).
-- Once the user replies with those details (or asks to proceed as-is), emit the COMPLETE "create_activity" proposal with full description, accurate priority, exact ISO due_at date, and a clear summary showing assignee, client, priority, and due date in BOTH summary_en and summary_es!
+ACTION GUIDELINES:
+1. New Activity ("create_activity"): Before calling the tool, check if urgency/priority, due date, and order details/briefing are known. If any are missing and the user did NOT say "creala así" / "create it as-is", ask concisely for only the missing details first.
+2. Sending a message to a teammate: If the user says they want to message someone (e.g. "Quiero mandar un mensaje a Gabriel") without giving the message text yet, simply ask what message they want to send. Once they tell you the message, call "send_private_chat" (preferred for chat messages) or "direct_ping" (for formal alerts).
+3. Whenever you call a tool, ALSO include a brief friendly text message telling the user to confirm below.`;
 
-You DO have full access to General Chat messages, unread notifications, uploaded files, approvals, and activities listed above — NEVER claim you lack access to them.
-If the user says they want to send a message or alert to a teammate (e.g. "Quiero mandar un mensaje a Gabriel") without giving the message body yet, ask concisely what message they want to send to that teammate ("proposal": null). Once they reply with the message text, emit a "direct_ping" proposal.
-
-Return STRICT JSON:
-{
-  "reply": "string response to user",
-  "proposal": null OR {
-    "action": "create_activity" | "update_status" | "send_consultation" | "handoff_activity" | "direct_ping" | "save_client_memory",
-    "summary_en": "short confirmation summary in English (include assignee, client, priority, due date)",
-    "summary_es": "short confirmation summary in Spanish (include assignee, client, priority, due date)",
-    "params": {
-      // For create_activity: { "assignee_id": "gabriel|giuliano|diego|seda", "client_id": "cli_...", "client_name": "...", "title": "...", "description": "complete briefing with all details collected", "priority": "urgent|high|normal|low", "due_at": "ISO-8601 string or YYYY-MM-DD", "collaborators": [] }
-      // For update_status: { "activity_id": "act_...", "status": "todo|in_progress|blocked|in_review|done", "note": "..." }
-      // For send_consultation: { "activity_id": "act_...", "target_member_id": "seda|gabriel|giuliano|diego", "body": "..." }
-      // For handoff_activity: { "activity_id": "act_...", "target_member_id": "seda|gabriel|giuliano|diego", "body": "..." }
-      // For direct_ping: { "recipient_id": "seda|gabriel|giuliano|diego", "message": "...", "priority": "normal|high|urgent" }
-      // For save_client_memory: { "client_id": "cli_...", "client_name": "...", "fact": "..." }
-    }
-  }
-}`;
-
-      const historyMsgs = (recentChat || [])
-        .slice()
-        .reverse()
-        .slice(0, -1)
-        .map((m) => ({ role: m.role, content: m.body }));
-
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
+    const tools = [
+      {
+        type: 'function',
+        function: {
+          name: 'create_activity',
+          description: 'Propose creating and assigning a new agency activity after collecting required details.',
+          parameters: {
+            type: 'object',
+            properties: {
+              assignee_id: { type: 'string', enum: ['seda', 'gabriel', 'giuliano', 'diego'] },
+              client_id: { type: 'string' },
+              client_name: { type: 'string' },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              priority: { type: 'string', enum: ['urgent', 'high', 'normal', 'low'] },
+              due_at: { type: 'string', description: 'ISO-8601 date/time or YYYY-MM-DD' },
+              collaborators: { type: 'array', items: { type: 'string' } },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['assignee_id', 'title', 'priority', 'summary_en', 'summary_es'],
+          },
         },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          temperature: 0.25,
-          max_tokens: 800,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            ...historyMsgs,
-            { role: 'user', content: cleanPrompt },
-          ],
-        }),
-        signal: AbortSignal.timeout(18000),
-      });
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'update_status',
+          description: 'Propose updating the status of an existing activity (todo, in_progress, blocked, in_review, done).',
+          parameters: {
+            type: 'object',
+            properties: {
+              activity_id: { type: 'string' },
+              status: { type: 'string', enum: ['todo', 'in_progress', 'blocked', 'in_review', 'done'] },
+              note: { type: 'string' },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['activity_id', 'status', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'send_private_chat',
+          description: 'Propose sending a bilingual private 1:1 chat message to a teammate (with Push notification).',
+          parameters: {
+            type: 'object',
+            properties: {
+              recipient_id: { type: 'string', enum: ['seda', 'gabriel', 'giuliano', 'diego'] },
+              message: { type: 'string' },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['recipient_id', 'message', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'direct_ping',
+          description: 'Propose sending a direct alert notification + email to a teammate.',
+          parameters: {
+            type: 'object',
+            properties: {
+              recipient_id: { type: 'string', enum: ['seda', 'gabriel', 'giuliano', 'diego'] },
+              message: { type: 'string' },
+              priority: { type: 'string', enum: ['normal', 'high', 'urgent'] },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['recipient_id', 'message', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'send_consultation',
+          description: 'Propose consulting a teammate on a specific activity thread.',
+          parameters: {
+            type: 'object',
+            properties: {
+              activity_id: { type: 'string' },
+              target_member_id: { type: 'string', enum: ['seda', 'gabriel', 'giuliano', 'diego'] },
+              body: { type: 'string' },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['activity_id', 'target_member_id', 'body', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'handoff_activity',
+          description: 'Propose handing off an activity stage to another teammate.',
+          parameters: {
+            type: 'object',
+            properties: {
+              activity_id: { type: 'string' },
+              target_member_id: { type: 'string', enum: ['seda', 'gabriel', 'giuliano', 'diego'] },
+              body: { type: 'string' },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['activity_id', 'target_member_id', 'body', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'save_client_memory',
+          description: 'Propose saving a permanent client rule.',
+          parameters: {
+            type: 'object',
+            properties: {
+              client_id: { type: 'string' },
+              client_name: { type: 'string' },
+              fact: { type: 'string' },
+              summary_en: { type: 'string' },
+              summary_es: { type: 'string' },
+            },
+            required: ['client_name', 'fact', 'summary_en', 'summary_es'],
+          },
+        },
+      },
+    ];
 
-      if (res.ok) {
-        const data = await res.json();
-        const parsed = safeJsonParse(data?.choices?.[0]?.message?.content, null);
-        if (parsed?.reply) {
-          aiReply = sanitizeText(parsed.reply, 2500);
-          if (parsed.proposal && parsed.proposal.action) {
+    const historyMsgs = (recentChat || [])
+      .slice()
+      .reverse()
+      .slice(0, -1)
+      .map((m) => ({ role: m.role, content: m.body }));
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: modelName,
+            temperature: 0.45,
+            max_tokens: 900,
+            tools,
+            tool_choice: 'auto',
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...historyMsgs,
+              { role: 'user', content: cleanPrompt },
+            ],
+          }),
+          signal: AbortSignal.timeout(22000),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          const msg = data?.choices?.[0]?.message;
+          const tc = msg?.tool_calls?.[0];
+          if (tc?.function?.name) {
+            const args = safeJsonParse(tc.function.arguments, {});
+            const { summary_en, summary_es, ...restParams } = args || {};
             proposalObj = {
-              ...parsed.proposal,
-              params: { ...(parsed.proposal.params || {}), file_ids: fileIds },
+              action: tc.function.name,
+              summary_en: summary_en || `Execute ${tc.function.name}`,
+              summary_es: summary_es || `Ejecutar ${tc.function.name}`,
+              params: { ...restParams, file_ids: fileIds },
             };
+            aiReply =
+              sanitizeText(msg?.content || '', 2500) ||
+              (replyLang === 'en'
+                ? 'I prepared this action for you. Confirm below to execute it:'
+                : 'Te preparé esta acción. Confirmá abajo para ejecutarla:');
+          } else if (msg?.content) {
+            aiReply = sanitizeText(msg.content, 2500);
           }
+          if (aiReply) break;
+        } else if (res.status < 500 && res.status !== 429) {
+          break;
         }
+      } catch {
+        // Retry once on transient network/timeout error
       }
-    } catch {}
+    }
   }
 
   if (!aiReply) {
@@ -825,6 +953,56 @@ export async function decideAgentProposal(db, env, requestUrl, actor, messageId,
         body: p.body || 'Handing off deliverables',
         file_ids: p.file_ids || [],
       });
+    } else if (proposal.action === 'send_private_chat') {
+      const recipientId = TEAM_IDS.includes(p.recipient_id) && p.recipient_id !== actor.id ? p.recipient_id : 'seda';
+      const msgText = sanitizeText(p.message || '', 3000);
+      const dmChannel = makeDmChannelId(actor.id, recipientId);
+      const now = new Date().toISOString();
+      const msgId = generateId('gmsg', 8);
+      const bilingual = await translateBilingualPair(env, msgText, actor.default_lang);
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO general_chat_messages
+             (id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`
+          )
+          .bind(
+            msgId,
+            dmChannel,
+            actor.id,
+            actor.full_name,
+            actor.role,
+            actor.avatar_color,
+            bilingual.source_lang,
+            msgText,
+            bilingual.body_en,
+            bilingual.body_es,
+            JSON.stringify([recipientId]),
+            JSON.stringify(p.file_ids || []),
+            now
+          ),
+        db
+          .prepare(
+            `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+          )
+          .bind(dmChannel, actor.id, now, now),
+      ]);
+      await createNotificationAndDeliver(db, env, requestUrl, {
+        recipientId,
+        senderId: actor.id,
+        senderName: actor.full_name,
+        kind: 'direct_ping',
+        priority: 'high',
+        titleEn: `Private message from ${actor.full_name}`,
+        titleEs: `Mensaje privado de ${actor.full_name}`,
+        bodyEn: bilingual.body_en.slice(0, 280),
+        bodyEs: bilingual.body_es.slice(0, 280),
+        sendEmail: true,
+      });
+      executionResult = { message_id: msgId, channel: dmChannel, recipient_id: recipientId };
     } else if (proposal.action === 'direct_ping') {
       const recipientId = TEAM_IDS.includes(p.recipient_id) ? p.recipient_id : 'seda';
       const msg = sanitizeText(p.message || '', 800);
