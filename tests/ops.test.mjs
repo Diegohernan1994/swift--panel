@@ -296,6 +296,10 @@ test('Desk isolation, cross-agent consultation, handoffs, R2 files, read receipt
   const gabBootDm = await (await gabriel.req('/api/ops/bootstrap')).json();
   assert.equal(gabBootDm.generalChat.messages.some((m) => m.id === dmMsg.id), true);
   assert.equal(gabBootDm.generalChat.dmUnreadByChannel[dmId], 1);
+  const senderAfterDelivery = await (await diego.req('/api/ops/bootstrap')).json();
+  const deliveredReceipt = senderAfterDelivery.generalChat.messages.find(m => m.id === dmMsg.id).receipts;
+  assert.equal(deliveredReceipt.status, 'delivered');
+  assert.equal(deliveredReceipt.read_by.length, 0);
   const gabDmFile = await gabriel.req(`/api/ops/files/${dmFile.file.id}`);
   assert.equal(gabDmFile.status, 200);
   assert.equal(await gabDmFile.text(), 'Secret DM attachment');
@@ -305,4 +309,130 @@ test('Desk isolation, cross-agent consultation, handoffs, R2 files, read receipt
   const diegoViewDm = diegoBootAfterRead.generalChat.messages.find((m) => m.id === dmMsg.id);
   assert.equal(diegoViewDm.receipts.status, 'read');
   assert.equal(diegoViewDm.receipts.read_by[0].member_id, 'gabriel');
+});
+
+test('Swifty demo and native tool calls send one private message after confirmation', async (t) => {
+  const site = await launchOpsServer({
+    envOverrides: { OPENAI_API_KEY: 'demo-test-key', DISABLE_OUTBOUND_EMAIL: '1', DISABLE_OUTBOUND_TRANSLATE: '1' },
+  });
+  t.after(() => site.stop());
+  const originalFetch = globalThis.fetch;
+  let toolArguments;
+  let toolRequested = false;
+  t.mock.method(globalThis, 'fetch', async (input, opts) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.origin === site.origin) return originalFetch(input, opts);
+    assert.equal(url.href, 'https://api.openai.com/v1/chat/completions');
+    if (!opts || !toolArguments) return new Response(null, { status: 401 });
+    const request = JSON.parse(opts.body);
+    if (!request.tools) return new Response(null, { status: 401 }); // Translate with demo dictionary.
+    assert.equal(request.parallel_tool_calls, false);
+    assert.ok(request.tools.some(tool => tool.function.name === 'send_private_chat'));
+    toolRequested = true;
+    return Response.json({ choices: [{ message: { content: '', tool_calls: [{
+      type: 'function', function: { name: 'send_private_chat', arguments: JSON.stringify(toolArguments) },
+    }] } }] });
+  });
+
+  const [sender, recipient, outsider] = await Promise.all([
+    createClientSession(site.origin, 'diego', 'SwiftOps2026!'),
+    createClientSession(site.origin, 'gabriel', 'SwiftOps2026!'),
+    createClientSession(site.origin, 'giuliano', 'SwiftOps2026!'),
+  ]);
+  const ask = async prompt => {
+    const response = await sender.req('/api/ops/agent/chat', { method: 'POST', body: { prompt, lang: 'es' } });
+    assert.equal(response.status, 200);
+    return (await response.json()).assistant_message;
+  };
+  const decide = (id, decision) => sender.req('/api/ops/agent/proposals/' + id, { method: 'POST', body: { decision } });
+  const channel = 'dm_diego_gabriel';
+  const saved = async () => (await site.db.prepare('SELECT body FROM general_chat_messages WHERE channel = ?').bind(channel).all()).results;
+
+  assert.equal((await ask('Quiero mandar un mensaje')).proposal, null);
+  assert.match((await ask('Gabriel')).body, /@gabriel/);
+  const question = await ask('¿Qué tareas tengo pendientes hoy?');
+  assert.equal(question.proposal, null);
+  assert.match(question.body, /actividad(?:es)?|escritorio/i);
+  assert.match(question.body, /borrador del mensaje/i);
+
+  const text = '¿Nos vemos mañana a las 15:00?';
+  const draft = await ask('Mensaje: ' + text);
+  assert.equal(draft.proposal?.params.recipient_id, 'gabriel');
+  assert.equal(draft.proposal?.params.message, text);
+  assert.deepEqual(await saved(), []);
+  const results = await Promise.all([decide(draft.id, 'confirm'), decide(draft.id, 'confirm')]);
+  assert.ok(results.some(res => res.ok));
+  assert.deepEqual(await saved(), [{ body: text }]);
+
+  const workspace = await (await recipient.req('/api/ops/bootstrap')).json();
+  assert.ok(workspace.generalChat.messages.some(m => m.body === text && m.channel === channel));
+  assert.ok(workspace.notifications.some(n => n.chat_channel === channel && !n.email_delivered));
+  const outsiderWorkspace = await (await outsider.req('/api/ops/bootstrap')).json();
+  assert.equal(outsiderWorkspace.generalChat.messages.some(m => m.channel === channel), false);
+  const outbox = await site.db.prepare("SELECT html_body, status FROM email_outbox WHERE recipient_id = 'gabriel' AND kind = 'direct_ping'").all();
+  assert.equal(outbox.results.length, 1);
+  assert.match(outbox.results[0].html_body, /\?chat=dm_diego_gabriel/);
+  assert.equal(outbox.results[0].status, 'captured');
+
+  const cancelled = await ask('Mandale a Gabriel: mensaje de prueba');
+  assert.equal(cancelled.proposal?.action, 'send_private_chat');
+  assert.equal((await (await decide(cancelled.id, 'cancel')).json()).state, 'cancelled');
+  assert.equal((await saved()).length, 1);
+
+  toolArguments = { recipient_id: 'diego', message: 'Incorrect recipient' };
+  assert.equal((await ask('Mandá el aviso privado')).proposal, null);
+  toolArguments = { recipient_id: 'gabriel', message: '   ' };
+  assert.equal((await ask('Escribile a Gabriel')).proposal, null);
+  toolArguments.message = 'Please check the new campaign';
+  const liveDraft = await ask('Escribile a Gabriel para revisar la campaña nueva');
+  assert.ok(toolRequested);
+  assert.equal(liveDraft.proposal?.action, 'send_private_chat');
+  assert.match(liveDraft.proposal.summary_es, /@gabriel\nPlease check/);
+  assert.equal((await decide(liveDraft.id, 'confirm')).status, 200);
+  assert.equal((await saved()).length, 2);
+});
+
+test('Swifty collects missing task fields over multiple turns and preserves the draft through a lookup', async (t) => {
+  const site = await launchOpsServer({
+    envOverrides: { DISABLE_OUTBOUND_EMAIL: '1', DISABLE_OUTBOUND_TRANSLATE: '1' },
+  });
+  t.after(() => site.stop());
+  const sender = await createClientSession(site.origin, 'diego', 'SwiftOps2026!');
+  const ask = async prompt => {
+    const response = await sender.req('/api/ops/agent/chat', { method: 'POST', body: { prompt, lang: 'es' } });
+    assert.equal(response.status, 200);
+    return (await response.json()).assistant_message;
+  };
+  const before = (await site.db.prepare("SELECT COUNT(*) AS n FROM activities WHERE client_id = 'cli_exodus'").first()).n;
+  const initial = await ask('Asignale a Gabriel una tarea para Exodus Remodeling');
+  assert.match(initial.body, /todavía me falta/);
+  assert.equal(initial.proposal, null);
+  const priority = await ask('Urgente');
+  assert.equal(priority.proposal, null);
+  assert.doesNotMatch(priority.body, /Prioridad/);
+  assert.match(priority.body, /Fecha de entrega/);
+  const workspace = await (await sender.req('/api/ops/bootstrap')).json();
+  assert.equal(workspace.agentMessages.find(message => message.id === priority.id).proposal, null);
+
+  const question = await ask('¿Qué tareas tengo pendientes hoy?');
+  assert.equal(question.proposal, null);
+  assert.match(question.body, /tarea sigue en borrador/);
+  const task = await ask('Mañana a las 15:30, incluir tres banners de Meta con el logo y una variante.');
+  const data = task.proposal?.params;
+  assert.equal(task.proposal?.action, 'create_activity');
+  assert.equal(data.assignee_id, 'gabriel');
+  assert.equal(data.client_id, 'cli_exodus');
+  assert.equal(data.priority, 'urgent');
+  assert.match(data.due_at, /T15:30:00-0[78]:00$/);
+  assert.match(data.description, /tres banners de Meta/);
+  assert.equal((await site.db.prepare("SELECT COUNT(*) AS n FROM activities WHERE client_id = 'cli_exodus'").first()).n, before);
+  const confirmation = await sender.req('/api/ops/agent/proposals/' + task.id, { method: 'POST', body: { decision: 'confirm' } });
+  assert.equal(confirmation.status, 200);
+  assert.equal((await site.db.prepare("SELECT COUNT(*) AS n FROM activities WHERE client_id = 'cli_exodus'").first()).n, before + 1);
+
+  await ask('Asignale a Seda una tarea para Exodus Remodeling');
+  const bypass = await ask('creala así');
+  assert.equal(bypass.proposal?.params.assignee_id, 'seda');
+  assert.equal(bypass.proposal?.params.priority, 'normal');
+  assert.equal(bypass.proposal?.params.due_at, '');
 });

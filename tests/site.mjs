@@ -79,6 +79,7 @@ export async function launchOpsServer({
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
     '.ico': 'image/x-icon',
+    '.apk': 'application/vnd.android.package-archive',
   };
 
   let origin = 'http://127.0.0.1';

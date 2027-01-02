@@ -147,6 +147,13 @@ export async function ensureGeneralChatTables(db) {
       .run()
       .catch(() => {});
   }
+  const notificationColumns = await db.prepare('PRAGMA table_info(notifications)').all();
+  if (!notificationColumns.results.some(column => column.name === 'chat_channel')) {
+    await db.prepare("ALTER TABLE notifications ADD COLUMN chat_channel TEXT NOT NULL DEFAULT ''").run()
+      .catch(error => {
+        if (!String(error.message).includes('duplicate column')) throw error;
+      });
+  }
   // Auto-repair any legacy [ES] fallback text on gmsg_1
   await db
     .prepare(
@@ -641,6 +648,7 @@ export async function createNotificationAndDeliver(db, env, requestUrl, {
   bodyEn = '',
   bodyEs = '',
   sendEmail = true,
+  chatChannel = '',
 }) {
   if (!recipientId || recipientId === senderId) return null;
   const recipient = await db
@@ -654,6 +662,8 @@ export async function createNotificationAndDeliver(db, env, requestUrl, {
   const actId = activity?.id || activityId || '';
 
   const isEn = recipient.default_lang === 'en';
+  const target = actId ? `/?activity=${encodeURIComponent(actId)}`
+    : chatChannel ? `/?chat=${encodeURIComponent(chatChannel)}` : '/';
   const pushResult = await dispatchPushToMember(db, env, recipientId, {
     id: notifId,
     activityId: actId,
@@ -661,13 +671,13 @@ export async function createNotificationAndDeliver(db, env, requestUrl, {
     priority,
     title: isEn ? titleEn : titleEs,
     body: isEn ? bodyEn : bodyEs,
-    url: actId ? `/?activity=${encodeURIComponent(actId)}` : '/',
+    url: target,
   }).catch(() => ({ sent: 0 }));
 
   let emailDelivered = 0;
   if (sendEmail && recipient.email_alerts && recipient.email) {
     const appUrl = getAppUrl(env, requestUrl);
-    const ctaUrl = actId ? `${appUrl}/?activity=${encodeURIComponent(actId)}` : `${appUrl}/`;
+    const ctaUrl = appUrl + target;
     const subjectPrefix = priority === 'urgent' ? '[URGENT · Swift Ops] ' : '[Swift Ops] ';
     const subject = subjectPrefix + (isEn ? titleEn : titleEs);
     const htmlBody = renderNotificationEmailHtml({
@@ -688,14 +698,14 @@ export async function createNotificationAndDeliver(db, env, requestUrl, {
       activityId: actId,
       htmlBody,
     });
-    if (mailRes.ok) emailDelivered = 1;
+    if (mailRes.status === 'sent') emailDelivered = 1;
   }
 
   await db
     .prepare(
       `INSERT INTO notifications
-       (id, recipient_id, sender_id, sender_name, activity_id, kind, priority, title_en, title_es, body_en, body_es, read_at, push_delivered, email_delivered, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`
+       (id, recipient_id, sender_id, sender_name, activity_id, kind, priority, title_en, title_es, body_en, body_es, read_at, push_delivered, email_delivered, created_at, chat_channel)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`
     )
     .bind(
       notifId,
@@ -711,11 +721,145 @@ export async function createNotificationAndDeliver(db, env, requestUrl, {
       sanitizeText(bodyEs, 1000),
       pushResult.sent > 0 ? 1 : 0,
       emailDelivered,
-      now
+      now,
+      chatChannel
     )
     .run();
 
   return notifId;
+}
+
+export async function postChatMessage(db, env, requestUrl, actor, { channel, body, fileIds = [], extraLinks = [] }) {
+  const dmPair = getDmParticipants(channel);
+  if (!canAccessChatChannel(actor, channel)) throw new Error('Chat unavailable.');
+  if (dmPair && !(await db.prepare('SELECT id FROM team_members WHERE id = ? AND active = 1')
+    .bind(dmPair.find(id => id !== actor.id)).first())) {
+    throw new Error('The chat recipient is unavailable.');
+  }
+  const nowIso = new Date().toISOString();
+  const attachmentScope = dmPair ? channel : 'general_chat';
+  for (const id of fileIds) {
+    const file = await db.prepare('SELECT activity_id, message_id, uploader_id FROM files WHERE id = ?').bind(id).first();
+    if (!file || file.uploader_id !== actor.id || file.message_id ||
+        (file.activity_id && file.activity_id !== attachmentScope)) {
+      throw new Error('An attachment is no longer available for this conversation.');
+    }
+  }
+  const bilingual = body
+    ? await translateBilingualPair(env, body, actor.default_lang)
+    : { source_lang: actor.default_lang, body_en: '[Attachment]', body_es: '[Archivo adjunto]' };
+
+  const rawLower = body.toLowerCase();
+  const isAllMention = !dmPair && /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
+  const mentions = dmPair
+    ? [dmPair.find((id) => id !== actor.id)]
+    : isAllMention
+    ? TEAM_IDS.filter((id) => id !== actor.id)
+    : extractMentions(body).filter((id) => id !== actor.id);
+
+  const links = extractSmartLinks(body, extraLinks);
+  const msgId = generateId('gmsg', 8);
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO general_chat_messages
+         (id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        msgId,
+        channel,
+        actor.id,
+        actor.full_name,
+        actor.role,
+        actor.avatar_color,
+        bilingual.source_lang,
+        body || (actor.default_lang === 'en' ? 'Shared attachment' : 'Compartió archivo adjunto'),
+        bilingual.body_en,
+        bilingual.body_es,
+        JSON.stringify(mentions),
+        JSON.stringify(links),
+        JSON.stringify(fileIds),
+        nowIso
+      ),
+    dmPair
+      ? db
+          .prepare(
+            `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+          )
+          .bind(channel, actor.id, nowIso, nowIso)
+      : db
+          .prepare(
+            `INSERT INTO general_chat_reads (member_id, last_delivered_at, last_read_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
+          )
+          .bind(actor.id, nowIso, nowIso),
+    ...fileIds.map(id => db.prepare('UPDATE files SET activity_id = ?, message_id = ? WHERE id = ?')
+      .bind(attachmentScope, msgId, id)),
+  ]);
+
+  // WhatsApp-style: notify all other teammates on every General Chat message (Push + In-App always; Email on DMs, #announcements, or @mentions)
+  const recipients = dmPair
+    ? new Set(mentions)
+    : new Set(TEAM_IDS.filter((id) => id !== actor.id));
+  for (const recId of recipients) {
+    const isDirectMention = mentions.includes(recId);
+    const shouldEmail = Boolean(dmPair || channel === 'announcements' || isDirectMention);
+    await createNotificationAndDeliver(db, env, requestUrl, {
+      recipientId: recId,
+      senderId: actor.id,
+      senderName: actor.full_name,
+      kind: dmPair ? 'direct_ping' : channel === 'announcements' ? 'direct_ping' : 'mention',
+      priority: dmPair ? 'high' : channel === 'announcements' ? 'high' : 'normal',
+      titleEn: dmPair
+        ? `Private message from ${actor.full_name}`
+        : channel === 'announcements'
+        ? `New Agency Announcement from ${actor.full_name} (#announcements)`
+        : isDirectMention
+        ? `${actor.full_name} mentioned you in General Chat (#${channel})`
+        : `${actor.full_name} in General Chat (#${channel})`,
+      titleEs: dmPair
+        ? `Mensaje privado de ${actor.full_name}`
+        : channel === 'announcements'
+        ? `Nuevo anuncio de agencia de ${actor.full_name} (#announcements)`
+        : isDirectMention
+        ? `${actor.full_name} te mencionó en el Chat General (#${channel})`
+        : `${actor.full_name} en Chat General (#${channel})`,
+      bodyEn: bilingual.body_en.slice(0, 280),
+      bodyEs: bilingual.body_es.slice(0, 280),
+      chatChannel: channel,
+      sendEmail: shouldEmail,
+    }).catch(err => console.error("Chat notification failed", err?.message));
+  }
+
+  return {
+      id: msgId,
+      channel,
+      author_id: actor.id,
+      author_name: actor.full_name,
+      author_role: actor.role,
+      author_color: actor.avatar_color,
+      source_lang: bilingual.source_lang,
+      body,
+      body_en: bilingual.body_en,
+      body_es: bilingual.body_es,
+      mentions,
+      links,
+      receipts: {
+        status: 'sent',
+        read_by: [],
+        delivered_to: [],
+        pending_for: dmPair
+          ? [dmPair.find((id) => id !== actor.id)].map((id) => ({ member_id: id }))
+          : TEAM_IDS.filter((id) => id !== actor.id).map((id) => ({ member_id: id })),
+      },
+      created_at: nowIso,
+      created_formatted: formatDualTime(nowIso),
+  };
 }
 
 export async function createActivityRecord(db, env, requestUrl, actor, payload) {

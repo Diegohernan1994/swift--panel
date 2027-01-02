@@ -8,7 +8,8 @@ const site = await launchOpsServer({
   envOverrides: {
     REQUIRE_LOGIN: process.env.REQUIRE_LOGIN || '0',
     OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
-    RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+    DISABLE_OUTBOUND_EMAIL: '1',
+    DISABLE_OUTBOUND_TRANSLATE: process.env.OPENAI_API_KEY ? '0' : '1',
   },
 });
 

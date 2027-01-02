@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT NOT NULL DEFAULT '',
   push_delivered INTEGER NOT NULL DEFAULT 0,
   email_delivered INTEGER NOT NULL DEFAULT 0,
+  chat_channel TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notif_recipient ON notifications(recipient_id, read_at, created_at DESC);

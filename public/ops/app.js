@@ -1,4 +1,4 @@
-import { I18N } from './i18n.js?v=20261230b';
+import { I18N } from './i18n.js?v=20261231e';
 
 const state = {
   lang: 'en',
@@ -22,11 +22,13 @@ const state = {
   gchatSearch: '',
   gchatDisplayMode: 'both',
   editingGchatId: '',
-  stagedGchatFiles: [],
+  chatDrafts: new Map(),
+  chatDraftChannel: '',
   agentMessages: [],
   outbox: [],
   activeTab: 'agent',
   boardMode: 'kanban',
+  boardViewSelected: false,
   notifFilter: 'all',
   openActivityId: '',
   openActivityDetail: null,
@@ -57,6 +59,7 @@ function isDmChannel(ch) {
 function getDmPeerId(ch) {
   if (!isDmChannel(ch) || !state.me) return '';
   const parts = String(ch).slice(3).split('_');
+  if (!parts.includes(state.me.id)) return '';
   return parts.find((p) => p !== state.me.id) || '';
 }
 
@@ -147,6 +150,12 @@ function applyTranslations() {
     const key = el.getAttribute('data-i18n');
     if (key) el.textContent = t(key);
   });
+  document.querySelectorAll('[data-i18n-label]').forEach(el => {
+    const label = t(el.dataset.i18nLabel);
+    el.setAttribute('aria-label', label);
+    el.title = label;
+  });
+  syncMobileHeader();
   document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
     const key = el.getAttribute('data-i18n-ph');
     if (key) el.setAttribute('placeholder', t(key));
@@ -155,11 +164,11 @@ function applyTranslations() {
     btn.classList.toggle('active', btn.getAttribute('data-set-lang') === state.lang);
   });
   if (state.me) {
+    if (state.pushDeliveryEnabled === false) $('btn-enable-push').textContent = state.lang === 'en' ? 'Push demo' : 'Demo Push';
     $('scope-pill').textContent = state.me.role === 'admin' ? t('scope_admin') : t('scope_member');
     $('side-role').textContent = state.lang === 'en' ? state.me.title_en : state.me.title_es;
     $('agent-heading').textContent = state.lang === 'en' ? state.me.agent_name_en : state.me.agent_name_es;
-    $('agent-subheading').textContent = state.me.role === 'admin' ? t('agent_sub_admin') : t('agent_sub_member');
-    $('agent-input').placeholder = state.me.role === 'admin' ? t('agent_ph_admin') : t('agent_ph_member');
+    syncWorkspaceCopy();
   }
 }
 
@@ -218,8 +227,17 @@ function renderAuthScreen(roster = []) {
   applyTranslations();
 }
 
+async function unregisterCurrentPush() {
+  if (!state.me || !state.swReg?.pushManager) return;
+  try {
+    const subscription = await state.swReg.pushManager.getSubscription();
+    if (subscription) await api('/api/ops/push/unsubscribe', { method: 'POST', body: { endpoint: subscription.endpoint } });
+  } catch {}
+}
+
 async function quickLogin(memberId) {
   try {
+    if (state.me?.id !== memberId) await unregisterCurrentPush();
     await api('/api/ops/auth/login', { method: 'POST', body: { quick_member_id: memberId } });
     await loadWorkspace();
   } catch (err) {
@@ -232,8 +250,23 @@ async function loadWorkspace() {
   state.csrfToken = data.csrfToken;
   state.localSwitchEnabled = data.localSwitchEnabled;
   state.vapidPublicKey = data.vapidPublicKey;
+  if (state.me?.id !== data.me.id) {
+    state.lang = data.me.default_lang || 'en';
+    state.gchatChannel = 'all';
+    state.gchatSearch = '';
+    $('wa-search-input').value = '';
+    $('agent-input').value = '';
+    $('gchat-input').value = '';
+    state.stagedAgentFiles = [];
+    state.chatDrafts.clear();
+    state.chatDraftChannel = '';
+    $('gchat-send-channel').value = 'general';
+    renderStagedPills('agent-staged-files', []);
+    renderStagedPills('gchat-staged-files', []);
+  }
   state.me = data.me;
-  state.lang = data.me.default_lang || 'en';
+  state.pushDeliveryEnabled = data.pushDeliveryEnabled;
+
   state.team = data.team || [];
   state.clients = data.clients || [];
   state.memories = data.memories || [];
@@ -286,11 +319,7 @@ async function loadWorkspace() {
   renderClientsAndMemories();
   renderOutbox();
 
-  const urlAct = new URLSearchParams(window.location.search).get('activity');
-  if (urlAct) {
-    openActivityModal(urlAct);
-    window.history.replaceState({}, '', '/');
-  }
+  if (openNotificationTarget(window.location.href)) window.history.replaceState({}, '', '/');
 }
 
 function populateFiltersAndSelects() {
@@ -367,6 +396,7 @@ function renderStatsAndBadges() {
     badgeRev.hidden = true;
   }
 
+  syncMobileBadges();
   const badgeNotif = $('badge-notif');
   if (state.unreadCount > 0) {
     badgeNotif.hidden = false;
@@ -419,7 +449,8 @@ function renderStatsAndBadges() {
         if (titleEl) titleEl.textContent = tStr;
         if (subEl) subEl.textContent = state.lang === 'en' ? 'Tap to review' : 'Tocá para revisar';
         if (cntEl) cntEl.textContent = state.unreadCount;
-        floatEl.dataset.target = latestUnread?.activity_id ? `act:${latestUnread.activity_id}` : 'notifications';
+        floatEl.dataset.target = latestUnread?.activity_id ? `act:${latestUnread.activity_id}`
+          : latestUnread?.chat_channel ? `chat:${latestUnread.chat_channel}` : 'notifications';
       }
       floatEl.dataset.key = bubbleKey;
       floatEl.hidden = false;
@@ -474,6 +505,8 @@ function renderActivities() {
 
   $('kanban-container').hidden = state.boardMode !== 'kanban';
   $('list-container').hidden = state.boardMode !== 'list';
+  $('activity-empty').hidden = list.length > 0;
+  if (!list.length) $('activity-empty').textContent = t(state.activities.length ? 'activities_no_matches' : 'activities_empty');
 
   if (state.boardMode === 'kanban') {
     $('kanban-container').innerHTML = cols
@@ -837,7 +870,49 @@ function openWhatsAppMessageInfo(msgId) {
   $('modal-wa-info').hidden = false;
 }
 
+function getChatDraft(channel) {
+  if (!state.chatDrafts.has(channel)) state.chatDrafts.set(channel, { text: '', files: [], sending: false });
+  return state.chatDrafts.get(channel);
+}
+
+function paintChatDraft(draft) {
+  renderStagedPills('gchat-staged-files', draft.files);
+  const form = $('gchat-form');
+  form.querySelector('button[type="submit"]').disabled = draft.sending;
+  form.setAttribute('aria-busy', String(draft.sending));
+}
+
+function syncChatComposer() {
+  const channel = isDmChannel(state.gchatChannel) ? state.gchatChannel : $('gchat-send-channel').value;
+  const draft = getChatDraft(channel);
+  if (channel !== state.chatDraftChannel) {
+    const input = $('gchat-input');
+    if (state.chatDraftChannel) getChatDraft(state.chatDraftChannel).text = input.value;
+    input.value = draft.text;
+    // Discard any pending translation preview from the previous draft.
+    input.dispatchEvent(new Event('input'));
+    state.chatDraftChannel = channel;
+  }
+  paintChatDraft(draft);
+  return { channel, draft };
+}
+
+async function stageChatFiles(files, category) {
+  const { channel, draft } = syncChatComposer();
+  const memberId = state.me.id;
+  for (const file of files) {
+    const upload = await uploadSingleFile(file, {
+      activityId: isDmChannel(channel) ? channel : 'general_chat',
+      category,
+    });
+    if (state.me?.id !== memberId || state.chatDrafts.get(channel) !== draft) return;
+    draft.files.push(upload);
+    if (state.chatDraftChannel === channel) paintChatDraft(draft);
+  }
+}
+
 function renderGeneralChat() {
+  syncChatComposer();
   const feed = $('gchat-feed');
   if (!feed || !state.me) return;
 
@@ -854,7 +929,9 @@ function renderGeneralChat() {
   }
 
   document.querySelectorAll('#gchat-channel-filters [data-gch]').forEach((b) => {
-    b.classList.toggle('active', !activeIsDm && b.getAttribute('data-gch') === state.gchatChannel);
+    const selected = !activeIsDm && b.getAttribute('data-gch') === state.gchatChannel;
+    b.classList.toggle('active', selected);
+    b.setAttribute('aria-pressed', String(selected));
   });
 
   const dmTabsEl = $('wa-dm-tabs');
@@ -865,7 +942,7 @@ function renderGeneralChat() {
         const dmId = makeDmChannelId(state.me.id, m.id);
         const cnt = state.dmUnreadByChannel?.[dmId] || 0;
         const isActive = state.gchatChannel === dmId;
-        return `<button type="button" class="wa-dm-tab ${isActive ? 'active' : ''}" data-dm-ch="${esc(dmId)}" title="${esc(
+        return `<button type="button" class="wa-dm-tab ${isActive ? 'active' : ''}" data-dm-ch="${esc(dmId)}" aria-pressed="${isActive}" title="${esc(
           t('dm_private_label')
         )} · ${esc(m.full_name)}">
           <span class="wa-dm-dot" style="background:${esc(m.avatar_color || '#7436bb')}">${esc(m.full_name[0])}</span>
@@ -930,6 +1007,7 @@ function renderGeneralChat() {
       .join('');
   }
 
+  syncMobileBadges();
   const q = (state.gchatSearch || '').trim().toLowerCase();
   const msgs = state.generalChatMessages.filter((m) => {
     if (activeIsDm) {
@@ -1419,11 +1497,13 @@ function renderAgentView({ scrollSmooth = false } = {}) {
       const decision = btn.getAttribute('data-prop-dec');
       btn.disabled = true;
       try {
-        await api(`/api/ops/agent/proposals/${encodeURIComponent(msgId)}`, {
+        const outcome = await api(`/api/ops/agent/proposals/${encodeURIComponent(msgId)}`, {
           method: 'POST',
           body: { decision },
         });
-        toast(decision === 'confirm' ? t('proposal_confirmed') : t('proposal_cancelled'));
+        if (outcome.state === 'confirmed' || outcome.state === 'cancelled') {
+          toast(outcome.state === 'confirmed' ? t('proposal_confirmed') : t('proposal_cancelled'));
+        }
         await loadWorkspace();
         switchTab('agent');
       } catch (err) {
@@ -1476,10 +1556,10 @@ function renderNotifications() {
         </div>
         <div style="display:flex;gap:.45rem;flex-wrap:wrap">
           ${
-            n.activity_id
+            n.activity_id || n.chat_channel
               ? `<button type="button" class="btn small primary" data-notif-open="${esc(
                   n.activity_id
-                )}" data-notif-id="${esc(n.id)}">${esc(t('open_label'))}</button>`
+                )}" data-notif-chat="${esc(n.chat_channel || '')}" data-notif-id="${esc(n.id)}">${esc(t('open_label'))}</button>`
               : ''
           }
           ${
@@ -1495,8 +1575,10 @@ function renderNotifications() {
     .join('');
 
   listEl.querySelectorAll('[data-notif-open]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openActivityModal(btn.getAttribute('data-notif-open'));
+    btn.addEventListener('click', async () => {
+      await api(`/api/ops/notifications/${encodeURIComponent(btn.dataset.notifId)}/read`, { method: 'POST' }).catch(() => {});
+      if (btn.dataset.notifChat) openChatChannel(btn.dataset.notifChat);
+      else openActivityModal(btn.dataset.notifOpen);
     });
   });
   listEl.querySelectorAll('[data-notif-read]').forEach((btn) => {
@@ -1645,14 +1727,162 @@ function renderOutbox() {
 }
 
 
+const narrowWorkspace = window.matchMedia('(max-width: 900px)');
+const mobilePanel = $('mobile-panel');
+const mobilePanelSections = mobilePanel.querySelectorAll('.mobile-panel-body > section');
+const mobileNavLabels = {
+  agent: 'nav_agent', activities: 'nav_activities', chat: 'nav_chat', notifications: 'nav_notifications',
+  team: 'nav_team', clients: 'nav_clients', outbox: 'nav_outbox',
+};
+const mobilePanelLabels = {
+  menu: 'mobile_menu', chat: 'mobile_conversations', agent: 'mobile_agent_actions',
+  activities: 'mobile_filters', notifications: 'mobile_filters',
+};
+
+function syncWorkspaceCopy() {
+  const admin = state.me?.role === 'admin';
+  $('agent-subheading').textContent = t(narrowWorkspace.matches ? 'mobile_agent_hint' : admin ? 'agent_sub_admin' : 'agent_sub_member');
+  $('agent-input').placeholder = t(narrowWorkspace.matches ? 'mobile_agent_placeholder' : admin ? 'agent_ph_admin' : 'agent_ph_member');
+  $('gchat-input').placeholder = t(narrowWorkspace.matches ? 'mobile_chat_placeholder' : 'gchat_ph');
+  $('btn-view-list').textContent = t(narrowWorkspace.matches ? 'mobile_list' : 'view_list');
+}
+
+function setBoardView(mode) {
+  state.boardMode = mode;
+  $('btn-view-kanban').classList.toggle('active', mode === 'kanban');
+  $('btn-view-list').classList.toggle('active', mode === 'list');
+  if (state.me) renderActivities();
+}
+
+function syncMobileHeader() {
+  $('app-view').dataset.view = state.activeTab;
+  $('mobile-section-title').textContent = t(mobileNavLabels[state.activeTab]);
+  const inChat = state.activeTab === 'chat';
+  $('mobile-section').hidden = inChat;
+  $('mobile-open-conversations').hidden = !inChat;
+  const context = $('mobile-open-context');
+  context.hidden = inChat || !mobilePanelLabels[state.activeTab];
+  if (!context.hidden) {
+    context.setAttribute('aria-label', t(mobilePanelLabels[state.activeTab]));
+    context.title = t(mobilePanelLabels[state.activeTab]);
+  }
+  if (mobilePanel.open) $('mobile-panel-title').textContent = t(mobilePanelLabels[mobilePanel.dataset.panel]);
+}
+
+function syncMobileBadges() {
+  for (const [name, count, label] of [
+    ['notif', state.unreadCount, t('nav_notifications')],
+    ['chat', state.unreadChatCount, t('mobile_conversations')],
+  ]) {
+    const badge = $('mobile-badge-' + name);
+    const trigger = $(name === 'chat' ? 'mobile-open-conversations' : 'mobile-open-bell');
+    badge.hidden = !count;
+    badge.textContent = count > 99 ? '99+' : String(count || '');
+    const room = name === 'chat' ? $('wa-active-room-title').textContent : '';
+    trigger.setAttribute('aria-label', [label, room, count ? t('mobile_unread').replace('{count}', count) : ''].filter(Boolean).join(' · '));
+  }
+}
+
+function setupMobilePanels() {
+  const controls = [
+    ['.tabs-nav', 'mobile-nav-slot'], ['.header-actions', 'mobile-actions-slot'],
+    ['.header-profile', 'mobile-profile-slot'], ['#scope-pill', 'mobile-profile-slot'], ['#live-clock', 'mobile-profile-slot'],
+    ['#wa-room-identity', 'mobile-room-slot'], ['#wa-chat-tools', 'mobile-chat-tools-slot'],
+    ['#gchat-channel-filters', 'mobile-channels-slot'], ['#wa-dm-tabs', 'mobile-direct-slot'],
+    ['#wa-group-compose-bar', 'mobile-compose-slot'],
+    ['#agent-chips', 'mobile-agent-chips-slot'], ['#btn-agent-reset', 'mobile-agent-reset-slot'],
+    ['#activity-filters', 'mobile-activity-filters-slot'], ['#stats-strip', 'mobile-activity-stats-slot'],
+    ['#notif-filter-bar', 'mobile-notification-filters-slot'], ['#btn-mark-all-read', 'mobile-mark-read-slot'],
+  ].map(([selector, destination]) => {
+    const control = document.querySelector(selector);
+    const home = document.createComment('Desktop position');
+    control.before(home);
+    return { control, home, destination: $(destination) };
+  });
+
+  function mountControls() {
+    if (mobilePanel.open) mobilePanel.close();
+    for (const { control, home, destination } of controls) {
+      if (narrowWorkspace.matches) destination.append(control);
+      else home.after(control);
+    }
+    syncMobileHeader();
+    syncWorkspaceCopy();
+    if (!state.boardViewSelected) setBoardView(narrowWorkspace.matches ? 'list' : 'kanban');
+  }
+
+  let trigger = null;
+  function open(panel, button) {
+    if (!narrowWorkspace.matches || !mobilePanelLabels[panel] || mobilePanel.open) return;
+    mobilePanel.dataset.panel = panel;
+    mobilePanel.dataset.side = panel === 'menu' ? 'start' : 'end';
+    for (const section of mobilePanelSections) section.hidden = section.id !== 'mobile-panel-' + panel;
+    $('mobile-panel-title').textContent = t(mobilePanelLabels[panel]);
+    mobilePanel.querySelector('.mobile-panel-body').scrollTop = 0;
+    button.setAttribute('aria-expanded', 'true');
+    trigger = button;
+    mobilePanel.showModal();
+  }
+
+  $('mobile-open-menu').addEventListener('click', event => open('menu', event.currentTarget));
+  $('mobile-open-context').addEventListener('click', event => open(state.activeTab, event.currentTarget));
+  $('mobile-open-conversations').addEventListener('click', event => open('chat', event.currentTarget));
+  $('mobile-open-bell').addEventListener('click', () => switchTab('notifications'));
+  $('mobile-close-panel').addEventListener('click', () => mobilePanel.close());
+  mobilePanel.addEventListener('close', () => {
+    trigger?.setAttribute('aria-expanded', 'false');
+    trigger = null;
+  });
+  mobilePanel.addEventListener('click', event => {
+    if (event.target === mobilePanel) {
+      const rect = mobilePanel.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) mobilePanel.close();
+      return;
+    }
+    if (event.target.closest('[data-close-mobile-panel], [data-dm-ch], [data-gch], [data-insert-mention], #agent-chips button, #notif-filter-bar button')) {
+      if (mobilePanel.open) mobilePanel.close();
+    }
+  });
+  // Close before opening the app's existing modals or prompting the browser to install.
+  mobilePanel.addEventListener('click', event => {
+    if (event.target.closest('#btn-open-new-act, #btn-open-ping, #btn-enable-push, #btn-install-pwa, #btn-logout, #btn-agent-reset, #btn-mark-all-read')) {
+      mobilePanel.close();
+    }
+  }, true);
+  $('header-quick-switch').addEventListener('change', () => {
+    if (mobilePanel.open) mobilePanel.close();
+  });
+  narrowWorkspace.addEventListener('change', mountControls);
+  mountControls();
+
+  const viewport = window.visualViewport;
+  viewport?.addEventListener('resize', () => {
+    const shell = $('app-view');
+    if (narrowWorkspace.matches && viewport.scale === 1 && viewport.height < window.innerHeight - 60) {
+      shell.style.setProperty('--mobile-viewport', Math.round(viewport.height) + 'px');
+    } else {
+      shell.style.removeProperty('--mobile-viewport');
+    }
+  });
+}
+
 function switchTab(tabName) {
+  const changed = state.activeTab !== tabName;
   state.activeTab = tabName;
-  document.querySelectorAll('.tabs-nav .tab-link').forEach((b) => {
-    b.classList.toggle('active', b.getAttribute('data-tab') === tabName);
+  const fromPanel = mobilePanel.open;
+  if (fromPanel) mobilePanel.close();
+  syncMobileHeader();
+  document.querySelectorAll('.tabs-nav .tab-link').forEach((button) => {
+    const selected = button.dataset.tab === tabName;
+    button.classList.toggle('active', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   });
   ['activities', 'chat', 'agent', 'notifications', 'team', 'clients', 'outbox'].forEach((tName) => {
     $(`tab-${tName}`).hidden = tName !== tabName;
   });
+  if (changed && narrowWorkspace.matches) window.scrollTo(0, 0);
+  if (fromPanel) $(tabName === 'chat' ? 'mobile-open-conversations' : 'mobile-section').focus({ preventScroll: true });
   if (tabName === 'chat') {
     if (isDmChannel(state.gchatChannel)) {
       if (state.dmUnreadByChannel?.[state.gchatChannel]) {
@@ -1710,26 +1940,48 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
+function openChatChannel(channel) {
+  if (isDmChannel(channel) ? !getDmPeerId(channel) : !['general', 'announcements', 'ideas'].includes(channel)) return false;
+  state.gchatChannel = channel;
+  if (!isDmChannel(channel)) $('gchat-send-channel').value = channel;
+  switchTab('chat');
+  return true;
+}
+
+function openNotificationTarget(url) {
+  if (!state.me) return false;
+  const target = new URL(url || '/', window.location.origin);
+  if (target.origin !== window.location.origin) return false;
+  const activity = target.searchParams.get('activity');
+  if (activity) {
+    openActivityModal(activity);
+    return true;
+  }
+  return openChatChannel(target.searchParams.get('chat'));
+}
+
 async function initServiceWorkerAndPush() {
   if (!('serviceWorker' in navigator)) return;
   try {
     state.swReg = await navigator.serviceWorker.register('/sw.js');
-    navigator.serviceWorker.addEventListener('message', (ev) => {
+    navigator.serviceWorker.addEventListener('message', async (ev) => {
+      if (ev.data?.type === 'OPEN_NOTIFICATION') {
+        if (state.me) await loadWorkspace().catch(() => {});
+        openNotificationTarget(ev.data.url);
+        return;
+      }
       if (ev.data?.type === 'OPEN_ACTIVITY' && ev.data.activityId) {
         openActivityModal(ev.data.activityId);
       }
     });
-    if ('Notification' in window && Notification.permission === 'granted') {
-      $('btn-enable-push').textContent = t('btn_push_ready');
-    }
+
   } catch {}
 }
 
 async function syncWebPushIfGranted() {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!state.pushDeliveryEnabled || !('Notification' in window) || Notification.permission !== 'granted') return;
   if (!state.swReg || !state.vapidPublicKey || !('PushManager' in window)) return;
   const btn = $('btn-enable-push');
-  if (btn) btn.textContent = t('btn_push_ready');
   try {
     const existing = await state.swReg.pushManager.getSubscription();
     const sub =
@@ -1739,10 +1991,17 @@ async function syncWebPushIfGranted() {
         applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
       }));
     await api('/api/ops/push/subscribe', { method: 'POST', body: sub.toJSON() });
-  } catch {}
+    if (btn) btn.textContent = t('btn_push_ready');
+  } catch {
+    if (btn) btn.textContent = t('btn_enable_push');
+  }
 }
 
 async function enableWebPushAlerts() {
+  if (!state.pushDeliveryEnabled) {
+    toast(state.lang === 'en' ? 'Demo: new messages appear in the in-app bell.' : 'Demo: los mensajes nuevos aparecen en la campana del escritorio.');
+    return;
+  }
   if (!('Notification' in window)) {
     toast(state.lang === 'en' ? 'Browser does not support native notifications.' : 'Este navegador no soporta notificaciones nativas.');
     return;
@@ -1757,18 +2016,22 @@ async function enableWebPushAlerts() {
     );
     return;
   }
-  $('btn-enable-push').textContent = t('btn_push_ready');
   if (state.swReg && state.vapidPublicKey && 'PushManager' in window) {
     try {
-      const sub = await state.swReg.pushManager.subscribe({
+      const sub = await state.swReg.pushManager.getSubscription() || await state.swReg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
       });
       await api('/api/ops/push/subscribe', { method: 'POST', body: sub.toJSON() });
     } catch (err) {
       toast(`Push subscribe error: ${err?.message || err}`);
+      return;
     }
+  } else {
+    toast(state.lang === 'en' ? 'Push is unavailable on this browser.' : 'Push no está disponible en este navegador.');
+    return;
   }
+  $('btn-enable-push').textContent = t('btn_push_ready');
   if (state.swReg?.active) {
     state.swReg.active.postMessage({
       type: 'SHOW_LOCAL_NOTIFICATION',
@@ -1784,7 +2047,7 @@ async function enableWebPushAlerts() {
 }
 
 async function pollNotificationsLoop() {
-  if (!state.me || !document.hasFocus) return;
+  if (!state.me || !document.hasFocus()) return;
   try {
     const res = await api(`/api/ops/notifications/poll?since=${encodeURIComponent(state.lastNotifPollIso)}`);
     const prevChatUnread = state.unreadChatCount;
@@ -1801,14 +2064,15 @@ async function pollNotificationsLoop() {
         const title = state.lang === 'en' ? n.title_en : n.title_es;
         const body = state.lang === 'en' ? n.body_en : n.body_es;
         toast(title);
-        if ('Notification' in window && Notification.permission === 'granted' && state.swReg?.active) {
+        if (!n.push_delivered && 'Notification' in window && Notification.permission === 'granted' && state.swReg?.active) {
           state.swReg.active.postMessage({
             type: 'SHOW_LOCAL_NOTIFICATION',
             title,
             body,
             tag: n.id,
             activityId: n.activity_id,
-            url: n.activity_id ? `/?activity=${n.activity_id}` : '/',
+            url: n.activity_id ? `/?activity=${encodeURIComponent(n.activity_id)}`
+              : n.chat_channel ? `/?chat=${encodeURIComponent(n.chat_channel)}` : '/',
           });
         }
       }
@@ -1855,6 +2119,7 @@ function bindEvents() {
   });
 
   $('btn-logout').addEventListener('click', async () => {
+    await unregisterCurrentPush();
     await api('/api/ops/auth/logout', { method: 'POST' }).catch(() => {});
     state.me = null;
     state.csrfToken = '';
@@ -1869,6 +2134,7 @@ function bindEvents() {
   document.querySelectorAll('.tabs-nav .tab-link').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
   });
+  setupMobilePanels();
 
   // Sub-tabs inside Team, Clients, and Activity Modal
   document.querySelectorAll('#team-subtabs [data-tsub]').forEach((btn) => {
@@ -1961,16 +2227,12 @@ function bindEvents() {
   });
 
   $('btn-view-kanban').addEventListener('click', () => {
-    state.boardMode = 'kanban';
-    $('btn-view-kanban').classList.add('active');
-    $('btn-view-list').classList.remove('active');
-    renderActivities();
+    state.boardViewSelected = true;
+    setBoardView('kanban');
   });
   $('btn-view-list').addEventListener('click', () => {
-    state.boardMode = 'list';
-    $('btn-view-list').classList.add('active');
-    $('btn-view-kanban').classList.remove('active');
-    renderActivities();
+    state.boardViewSelected = true;
+    setBoardView('list');
   });
   ['filter-client', 'filter-member', 'filter-search'].forEach((id) => {
     $(id).addEventListener('input', renderActivities);
@@ -2194,21 +2456,8 @@ function bindEvents() {
         renderStagedPills('na-staged-files', state.stagedNewActFiles);
         toast(state.lang === 'en' ? 'Screenshot staged' : 'Captura lista');
       } else if (state.activeTab === 'chat') {
-        const up = await uploadSingleFile(namedFile, {
-          activityId: isDmChannel(state.gchatChannel) ? state.gchatChannel : 'general_chat',
-          category: 'screenshot',
-        });
-        state.stagedGchatFiles.push(up);
-        renderStagedPills('gchat-staged-files', state.stagedGchatFiles);
-        toast(
-          isDmChannel(state.gchatChannel)
-            ? state.lang === 'en'
-              ? 'Screenshot staged in private chat'
-              : 'Captura lista en chat privado'
-            : state.lang === 'en'
-            ? 'Screenshot staged in General Chat'
-            : 'Captura lista en Chat General'
-        );
+        await stageChatFiles([namedFile], 'screenshot');
+        toast(state.lang === 'en' ? 'Screenshot attached to the draft' : 'Captura adjunta al borrador');
       } else if (state.activeTab === 'agent') {
         const up = await uploadSingleFile(namedFile, { category: 'screenshot' });
         state.stagedAgentFiles.push(up);
@@ -2258,10 +2507,19 @@ function bindEvents() {
     }
   });
 
+  let agentTurnPending = false;
   $('agent-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const prompt = $('agent-input').value.trim();
-    if (!prompt) return;
+    if (!prompt || agentTurnPending) return;
+    const actorId = state.me?.id;
+    const form = $('agent-form');
+    const submit = form.querySelector('button[type="submit"]');
+    const files = state.stagedAgentFiles;
+    agentTurnPending = true;
+    if (submit) submit.disabled = true;
+    $('btn-agent-reset').disabled = true;
+    form.setAttribute('aria-busy', 'true');
     $('agent-input').value = '';
     const fileIds = state.stagedAgentFiles.map((f) => f.id);
     state.stagedAgentFiles = [];
@@ -2272,10 +2530,23 @@ function bindEvents() {
         method: 'POST',
         body: { prompt, lang: state.lang, file_ids: fileIds },
       });
-      state.agentMessages.push(res.user_message, res.assistant_message);
-      renderAgentView({ scrollSmooth: true });
+      if (state.me?.id === actorId) {
+        const existing = new Set(state.agentMessages.map(message => message.id));
+        state.agentMessages.push(...[res.user_message, res.assistant_message].filter(message => !existing.has(message.id)));
+        renderAgentView({ scrollSmooth: true });
+      }
     } catch (err) {
-      toast(err.message);
+      if (state.me?.id === actorId) {
+        if (!$('agent-input').value) $('agent-input').value = prompt;
+        state.stagedAgentFiles = [...files, ...state.stagedAgentFiles];
+        renderStagedPills('agent-staged-files', state.stagedAgentFiles);
+        toast(err.message);
+      }
+    } finally {
+      agentTurnPending = false;
+      if (submit) submit.disabled = false;
+      $('btn-agent-reset').disabled = false;
+      form.removeAttribute('aria-busy');
     }
   });
 
@@ -2339,6 +2610,7 @@ function bindEvents() {
           daily_digest: $('set-digest').checked,
         },
       });
+      state.lang = $('set-lang').value;
       $('set-pass').value = '';
       toast(state.lang === 'en' ? 'Preferences saved' : 'Preferencias guardadas');
       await loadWorkspace();
@@ -2443,13 +2715,14 @@ function bindEvents() {
     const val = (ev.target.value || '').trim();
     const box = $('gchat-live-translation');
     if (!box) return;
+    clearTimeout(liveTransTimer);
+    const mySeq = ++liveTransSeq;
+    box.hidden = true;
     if (!val || val.length < 2) {
       box.hidden = true;
       box.textContent = '';
       return;
     }
-    clearTimeout(liveTransTimer);
-    const mySeq = ++liveTransSeq;
     liveTransTimer = setTimeout(async () => {
       try {
         const res = await api('/api/ops/translate', {
@@ -2470,8 +2743,9 @@ function bindEvents() {
     }, 360);
   });
 
+  $('gchat-send-channel').addEventListener('change', syncChatComposer);
   $('gchat-input')?.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
       $('gchat-form').requestSubmit();
     }
@@ -2504,19 +2778,14 @@ function bindEvents() {
   });
 
   $('gchat-file-input').addEventListener('change', async (ev) => {
-    for (const f of Array.from(ev.target.files || [])) {
-      try {
-        const up = await uploadSingleFile(f, {
-          activityId: isDmChannel(state.gchatChannel) ? state.gchatChannel : 'general_chat',
-          category: 'reference',
-        });
-        state.stagedGchatFiles.push(up);
-        renderStagedPills('gchat-staged-files', state.stagedGchatFiles);
-      } catch (err) {
-        toast(err.message);
-      }
+    const input = ev.currentTarget;
+    const files = Array.from(input.files || []);
+    input.value = '';
+    try {
+      await stageChatFiles(files, 'reference');
+    } catch (err) {
+      toast(err.message);
     }
-    ev.target.value = '';
   });
 
   $('btn-gchat-voice').addEventListener('click', () => {
@@ -2527,10 +2796,16 @@ function bindEvents() {
     }
     const rec = new SR();
     rec.lang = state.lang === 'en' ? 'en-US' : 'es-AR';
-    rec.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        $('gchat-input').value = ($('gchat-input').value + ' ' + transcript).trim();
+    const { channel, draft } = syncChatComposer();
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (!transcript || state.chatDrafts.get(channel) !== draft) return;
+      if (state.chatDraftChannel === channel) {
+        const input = $('gchat-input');
+        input.value = (input.value + ' ' + transcript).trim();
+        input.dispatchEvent(new Event('input'));
+      } else {
+        draft.text = (draft.text + ' ' + transcript).trim();
       }
     };
     rec.start();
@@ -2539,28 +2814,47 @@ function bindEvents() {
 
   $('gchat-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const body = $('gchat-input').value.trim();
-    const fileIds = state.stagedGchatFiles.map((f) => f.id);
-    if (!body && !fileIds.length) return;
-    const channel = isDmChannel(state.gchatChannel) ? state.gchatChannel : $('gchat-send-channel').value;
+    const { channel, draft } = syncChatComposer();
+    const input = $('gchat-input');
+    const text = input.value;
+    const body = text.trim();
+    const fileIds = draft.files.map(file => file.id);
+    if (draft.sending || (!body && !fileIds.length)) return;
 
-    $('gchat-input').value = '';
-    if ($('gchat-live-translation')) {
-      $('gchat-live-translation').hidden = true;
-      $('gchat-live-translation').textContent = '';
-    }
-    state.stagedGchatFiles = [];
-    renderStagedPills('gchat-staged-files', state.stagedGchatFiles);
-
+    draft.sending = true;
+    paintChatDraft(draft);
     try {
       await api('/api/ops/chat', {
         method: 'POST',
         body: { channel, body, file_ids: fileIds },
       });
+    } catch (error) {
+      toast(error.message);
+      return;
+    } finally {
+      draft.sending = false;
+      if (state.chatDrafts.get(channel) === draft && state.chatDraftChannel === channel) paintChatDraft(draft);
+    }
+
+    if (state.chatDrafts.get(channel) !== draft) return;
+    if (state.chatDraftChannel === channel) {
+      // The member may have started typing again before the server replied.
+      if (input.value === text) {
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+      }
+      draft.text = input.value;
+    } else if (draft.text === text) {
+      draft.text = '';
+    }
+    draft.files = draft.files.filter(file => !fileIds.includes(file.id));
+    if (state.chatDraftChannel === channel) paintChatDraft(draft);
+
+    try {
       await loadWorkspace();
-      switchTab('chat');
-    } catch (err) {
-      toast(err.message);
+      if (state.activeTab === 'chat') switchTab('chat');
+    } catch {
+      toast(state.lang === 'en' ? 'Message sent. The conversation could not refresh.' : 'Mensaje enviado. No se pudo actualizar la conversación.');
     }
   });
   $('notif-float-open')?.addEventListener('click', () => {
@@ -2570,6 +2864,8 @@ function bindEvents() {
     if (floatEl) floatEl.hidden = true;
     if (target.startsWith('act:')) {
       openActivityModal(target.slice(4));
+    } else if (target.startsWith('chat:')) {
+      openChatChannel(target.slice(5));
     } else {
       switchTab(target);
     }

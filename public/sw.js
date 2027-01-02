@@ -45,13 +45,13 @@ self.addEventListener('push', (event) => {
 self.addEventListener('message', (event) => {
   const msg = event.data || {};
   if (msg.type === 'SHOW_LOCAL_NOTIFICATION') {
-    self.registration.showNotification(msg.title || 'Swift Command Desk', {
+    event.waitUntil(self.registration.showNotification(msg.title || 'Swift Command Desk', {
       body: msg.body || '',
       icon: '/media/swift-notif-icon-192.png',
       badge: '/media/swift-badge-96.png',
       tag: msg.tag || `swift-local-${Date.now()}`,
       data: { url: msg.url || '/', activityId: msg.activityId || '' },
-    });
+    }));
   }
 });
 
@@ -64,9 +64,8 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if ('focus' in client) {
-          client.focus();
-          client.postMessage({ type: 'OPEN_ACTIVITY', activityId });
-          return;
+          client.postMessage({ type: 'OPEN_NOTIFICATION', url: targetUrl, activityId });
+          return client.focus();
         }
       }
       if (self.clients.openWindow) {

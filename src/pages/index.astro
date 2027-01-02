@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/media/swift-icon-192.png?v=20261230k" />
     <link rel="manifest" href="/manifest.webmanifest?v=20261230k" />
     <link rel="preload" href="/fonts/league-spartan.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/ops/styles.css?v=20261231a" />
+    <link rel="stylesheet" href="/ops/styles.css?v=20261231e" />
     <script is:inline>
       window.__deferredPwaPrompt = null;
       window.addEventListener('beforeinstallprompt', function (e) {
@@ -25,6 +25,10 @@
   <body>
     <!-- Vector Icons & Mascot Sprite (Zero Emojis) -->
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="ic-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h11"/></symbol>
+      <symbol id="ic-options" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14M4 9h8m0 6h8"/></symbol>
+      <symbol id="ic-close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+      <symbol id="ic-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="ic-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
       <symbol id="ic-clip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
@@ -106,8 +110,29 @@
     </main>
 
     <!-- CLEAN TOP-TABBED WORKSPACE SHELL -->
-    <div id="app-view" class="app-shell" hidden>
+    <div id="app-view" class="app-shell" data-view="agent" hidden>
       <header class="top-header">
+        <div class="mobile-toolbar">
+          <button type="button" id="mobile-open-menu" class="mobile-icon-button" data-i18n-label="mobile_menu" aria-haspopup="dialog" aria-controls="mobile-panel" aria-expanded="false">
+            <svg class="icon-svg" aria-hidden="true"><use href="#ic-menu"/></svg>
+          </button>
+          <div id="mobile-section" class="mobile-section" tabindex="-1">
+            <img class="mobile-mark" src="/media/swift.svg" alt="" />
+            <span id="mobile-section-title">AI Agent</span>
+          </div>
+          <button type="button" id="mobile-open-conversations" class="mobile-room-trigger" data-i18n-label="mobile_conversations" aria-haspopup="dialog" aria-controls="mobile-panel" aria-expanded="false" hidden>
+            <span id="mobile-room-slot"></span>
+            <svg class="icon-svg" aria-hidden="true"><use href="#ic-down"/></svg>
+            <span id="mobile-badge-chat" class="mobile-badge" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" id="mobile-open-context" class="mobile-icon-button" data-i18n-label="mobile_options" aria-haspopup="dialog" aria-controls="mobile-panel" aria-expanded="false" hidden>
+            <svg class="icon-svg" aria-hidden="true"><use href="#ic-options"/></svg>
+          </button>
+          <button type="button" id="mobile-open-bell" class="mobile-icon-button" data-i18n-label="nav_notifications">
+            <svg class="icon-svg" aria-hidden="true"><use href="#ic-bell"/></svg>
+            <span id="mobile-badge-notif" class="mobile-badge" aria-hidden="true" hidden></span>
+          </button>
+        </div>
         <div class="top-header-inner">
           <div class="brand-cluster">
             <img class="brand-logo-dark" src="/media/swift.svg" alt="Swift" />
@@ -130,7 +155,7 @@
               <button type="button" class="seg-btn" data-set-lang="en">EN</button>
               <button type="button" class="seg-btn" data-set-lang="es">ES</button>
             </div>
-            <div style="display:inline-flex;align-items:center;gap:.45rem;padding-left:.35rem">
+            <div class="header-profile" style="display:inline-flex;align-items:center;gap:.45rem;padding-left:.35rem">
               <span id="side-avatar" class="avatar-circle" style="width:28px;height:28px;font-size:.75rem;background:#6d31b5">S</span>
               <span id="side-name" style="font-size:.82rem;font-weight:600">Seda</span>
               <span id="side-role" hidden></span>
@@ -144,7 +169,7 @@
       <div class="primary-tabs-bar">
         <div class="primary-tabs-inner">
           <nav class="tabs-nav" aria-label="Primary Tabs">
-            <button type="button" class="tab-link active" data-tab="agent">
+            <button type="button" class="tab-link active" data-tab="agent" aria-current="page">
               <span data-i18n="nav_agent">AI Agent</span>
             </button>
             <button type="button" class="tab-link" data-tab="activities">
@@ -173,6 +198,45 @@
         </div>
       </div>
 
+      <dialog id="mobile-panel" class="mobile-panel" aria-labelledby="mobile-panel-title">
+        <div class="mobile-panel-heading">
+          <h2 id="mobile-panel-title">Menu</h2>
+          <button type="button" id="mobile-close-panel" class="mobile-icon-button" data-i18n-label="mobile_close" autofocus>
+            <svg class="icon-svg" aria-hidden="true"><use href="#ic-close"/></svg>
+          </button>
+        </div>
+        <div class="mobile-panel-body">
+          <section id="mobile-panel-menu" hidden>
+            <div id="mobile-profile-slot" class="mobile-profile-slot"></div>
+            <div id="mobile-nav-slot"></div>
+            <h3 data-i18n="mobile_actions">Workspace actions</h3>
+            <div id="mobile-actions-slot"></div>
+          </section>
+          <section id="mobile-panel-chat" hidden>
+            <div id="mobile-chat-tools-slot"></div>
+            <h3 data-i18n="mobile_channels">Channels</h3>
+            <div id="mobile-channels-slot"></div>
+            <h3 data-i18n="mobile_direct">Private messages</h3>
+            <div id="mobile-direct-slot"></div>
+            <div id="mobile-compose-slot"></div>
+            <button type="button" class="btn mobile-panel-done" data-close-mobile-panel data-i18n="mobile_show_chat">Back to conversation</button>
+          </section>
+          <section id="mobile-panel-agent" hidden>
+            <div id="mobile-agent-chips-slot"></div>
+            <div id="mobile-agent-reset-slot"></div>
+          </section>
+          <section id="mobile-panel-activities" hidden>
+            <div id="mobile-activity-filters-slot"></div>
+            <div id="mobile-activity-stats-slot"></div>
+            <button type="button" class="btn primary mobile-panel-done" data-close-mobile-panel data-i18n="mobile_show_activities">Show activities</button>
+          </section>
+          <section id="mobile-panel-notifications" hidden>
+            <div id="mobile-notification-filters-slot"></div>
+            <div id="mobile-mark-read-slot"></div>
+          </section>
+        </div>
+      </dialog>
+
       <div class="content-wrap">
         <!-- TAB 1: ACTIVITIES -->
         <section id="tab-activities" class="tab-pane" hidden>
@@ -189,13 +253,14 @@
               <button type="button" class="seg-btn active" id="btn-view-kanban" data-i18n="view_kanban">Board</button>
               <button type="button" class="seg-btn" id="btn-view-list" data-i18n="view_list">Table</button>
             </div>
-            <div class="filter-controls">
+            <div id="activity-filters" class="filter-controls">
               <select id="filter-client"></select>
               <select id="filter-member"></select>
               <input id="filter-search" type="search" data-i18n-ph="search_ph" placeholder="Search activities..." />
             </div>
           </div>
 
+          <p id="activity-empty" class="section-box list-empty" role="status" hidden></p>
           <div id="kanban-container" class="kanban-grid"></div>
           <div id="list-container" class="data-table-wrap" hidden></div>
         </section>
@@ -204,14 +269,14 @@
         <section id="tab-chat" class="tab-pane" hidden>
           <div class="wa-card">
             <header class="wa-top-bar">
-              <div class="wa-group-id">
+              <div id="wa-room-identity" class="wa-group-id">
                 <div class="wa-group-circle" id="wa-active-room-icon">SW</div>
                 <div>
-                  <h3 id="wa-active-room-title" data-i18n="gchat_title">Swift Team Chat</h3>
+                  <span id="wa-active-room-title" class="wa-room-title" data-i18n="gchat_title">Swift Team Chat</span>
                   <p id="gchat-reads-strip" data-i18n="gchat_sub">Seda, Gabriel, Giuliano, Diego · Automatic English &amp; Spanish</p>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+              <div id="wa-chat-tools" class="wa-chat-tools" style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
                 <input id="wa-search-input" class="wa-filter-input" type="search" data-i18n-ph="wa_search_ph" placeholder="Filter messages..." />
                 <div class="segmented">
                   <button type="button" id="btn-gchat-both" class="seg-btn active" data-i18n="gchat_mode_both">EN + ES</button>
@@ -349,7 +414,7 @@
 
         <!-- TAB 4: NOTIFICATIONS -->
         <section id="tab-notifications" class="tab-pane" hidden>
-          <div class="subtabs-row">
+          <div class="subtabs-row notification-tools">
             <div class="subtabs" id="notif-filter-bar">
               <button type="button" class="subtab-btn active" data-nfilter="all" data-i18n="notif_all">All</button>
               <button type="button" class="subtab-btn" data-nfilter="unread" data-i18n="notif_unread">Unread</button>
@@ -771,7 +836,7 @@
           <div style="padding:.95rem 1rem;border:1px solid var(--brand);border-radius:10px;background:var(--brand-soft)">
             <strong style="display:block;margin-bottom:.3rem;color:var(--brand)">Android · App Directa (APK)</strong>
             <span style="color:var(--text);display:block;margin-bottom:.65rem;font-size:.84rem">Descargá e instalá la app nativa en tu Android sin depender del menú de Chrome:</span>
-            <a href="/downloads/swift-ops.apk" download="swift-ops.apk" class="btn primary" style="text-decoration:none;width:100%;justify-content:center">Descargar APK (1.3 MB)</a>
+            <a href="/downloads/swift-ops.apk" download="swift-ops.apk" class="btn primary" style="text-decoration:none;width:100%;justify-content:center">Descargar APK (≈ 1 MB)</a>
           </div>
           <div style="padding:.85rem 1rem;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
             <strong style="display:block;margin-bottom:.25rem">Android (Chrome)</strong>
@@ -801,6 +866,6 @@
     </div>
 
     <div id="toast-stack" class="toast-stack"></div>
-    <script type="module" src="/ops/app.js?v=20261231b"></script>
+    <script type="module" src="/ops/app.js?v=20261231e"></script>
   </body>
 </html>

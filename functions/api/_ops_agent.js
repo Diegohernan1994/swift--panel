@@ -3,7 +3,7 @@
  * - Seda's Director Agent: 360° visibility across Gabriel, Giuliano, Diego, clients, approvals & digests.
  * - Sub-Agents (Gabriel, Giuliano, Diego): Strictly scoped to their own + shared/collaborative tasks,
  *   with cross-agent consultation, handoff, direct ping, status updates, and client memory tools.
- * - Works seamlessly both WITH `OPENAI_API_KEY` (gpt-4o-mini JSON mode) and WITHOUT it (smart local NLP).
+ * - Works seamlessly both WITH `OPENAI_API_KEY` (native OpenAI function calls) and WITHOUT it (smart local NLP).
  */
 
 import {
@@ -12,6 +12,7 @@ import {
   createActivityRecord,
   createNotificationAndDeliver,
   makeDmChannelId,
+  postChatMessage,
   safeJsonParse,
   TEAM_IDS,
   VALID_PRIORITIES,
@@ -104,7 +105,140 @@ function fmtDualShort(iso) {
   }
 }
 
-function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds = []) {
+const PRIVATE_RECIPIENT_EN = 'Which teammate should receive the private message?';
+const PRIVATE_RECIPIENT_ES = '¿A qué integrante querés enviarle el mensaje privado?';
+const TASK_COMMAND = /^(?:(?:swifty|seda|please|por favor)[,:\s]+)*(?:(?:quiero|necesito|i want to)\s+)?(?:assign|asign\w*|crea\w*|create|nueva tarea|new task|add task)\b/i;
+const PRIVATE_TEXT = /^(?:mensaje|texto|message|text)\s*:\s*([\s\S]+)$/i;
+const TASK_SKIP = /^(?:cre[aá]la as[ií]|as[ií] est[aá] bien|create it as[- ]?is|sin m[aá]s detalles|confirmar igual|as-is)[.!]?$/i;
+const CANCEL_DRAFT = /^(?:cancelar|cancel|no|cancel[aá]|olv[ií]dalo)[.!]?$/i;
+
+function isQuestion(text) {
+  const plain = text.normalize('NFD').replace(/\p{M}/gu, '');
+  return /^(?:[¿?]|(?:qué|que|cu[aá]l(?:es)?|cu[aá]nt[oa]s?|qui[eé]n(?:es)?|c[oó]mo|cu[aá]ndo|d[oó]nde|hay|tengo|mostrame|dame|resumen|what|which|how|who|when|where|show me|list my|summarize|do i have)\b)/i.test(plain);
+}
+
+function readTaskPriority(text) {
+  if (/\b(urgente?s?|asap|hoy mismo)\b/i.test(text)) return 'urgent';
+  if (/\b(high|alta|importante)\b/i.test(text)) return 'high';
+  if (/\b(low|baja)\b/i.test(text)) return 'low';
+  return /\b(normal|media|medium)\b/i.test(text) ? 'normal' : '';
+}
+
+const taskTimeZone = 'America/Los_Angeles';
+const taskCalendar = new Intl.DateTimeFormat('en-CA', { timeZone: taskTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+const taskOffset = new Intl.DateTimeFormat('en-US', { timeZone: taskTimeZone, timeZoneName: 'longOffset' });
+
+function readTaskDue(text, now) {
+  const match = text.match(/\b(\d{4}-\d{2}-\d{2}|tomorrow|ma[ñn]ana|today|hoy|lunes|martes|mi[eé]rcoles|jueves|viernes|s[áa]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?:\s+(?:a las|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b)?/i);
+  if (!match) return '';
+  const day = match[1].toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  let date = day;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const current = taskCalendar.formatToParts(new Date(now));
+    const part = type => current.find(piece => piece.type === type).value;
+    const year = Number(part('year'));
+    const calendar = new Date(Date.UTC(year, Number(part('month')) - 1, Number(part('day')), 12));
+    const names = [['domingo', 'sunday'], ['lunes', 'monday'], ['martes', 'tuesday'], ['miercoles', 'wednesday'],
+      ['jueves', 'thursday'], ['viernes', 'friday'], ['sabado', 'saturday']];
+    const weekday = names.findIndex(set => set.includes(day));
+    let offset = 0;
+    if (['manana', 'tomorrow'].includes(day)) offset = 1;
+    else if (weekday >= 0) offset = (weekday - calendar.getUTCDay() + 7) % 7 || 7;
+    calendar.setUTCDate(calendar.getUTCDate() + offset);
+    date = calendar.toISOString().slice(0, 10);
+  }
+  const check = new Date(date + 'T12:00:00Z');
+  if (!Number.isFinite(check.getTime()) || check.toISOString().slice(0, 10) !== date) return '';
+  let hour = match[2] === undefined ? 17 : Number(match[2]);
+  const minute = Number(match[3] || 0);
+  if (match[4]) {
+    if (hour < 1 || hour > 12) return '';
+    hour = hour % 12 + (match[4].toLowerCase() === 'pm' ? 12 : 0);
+  }
+  if (hour > 23 || minute > 59) return '';
+  const offset = taskOffset.formatToParts(check).find(part => part.type === 'timeZoneName').value.replace('GMT', '');
+  return date + 'T' + String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0') + ':00' + offset;
+}
+
+function taskIntake(actor, text, lang, clients, fileIds, previous = null) {
+  const en = lang === 'en';
+  const now = new Date().toISOString();
+  const bypass = TASK_SKIP.test(text);
+  const client = previous ? { id: previous.client_id, name: previous.client_name } : detectClientFromList(text, clients);
+  const priority = readTaskPriority(text) || previous?.priority || '';
+  const dueAt = readTaskDue(text, now) || previous?.due_at || '';
+  const attachments = [...new Set([...(previous?.file_ids || []), ...fileIds])].slice(0, 8);
+  const description = previous?.description
+    ? sanitizeText(previous.description + (bypass ? '' : '\n' + text), 4000)
+    : text;
+  const assignee = previous?.assignee_id || detectTargetMember(text) || (actor.role === 'admin' ? 'diego' : actor.id);
+  const title = previous?.title || sanitizeText(text
+    .replace(/^(?:.*?\b(?:assign|asign(?:ar|a|ale|ále))\s+(?:a\s+)?@?\w+\s+(?:to\s+|para\s+|que\s+)?)/i, ''), 140) || text.slice(0, 140);
+  const briefText = text.replace(/\b(?:urgente?|normal|alta|baja|media|asap|urgent|high|medium|low|prioridad|priority|entrega|due|fecha|para|hoy|today|ma[ñn]ana|tomorrow|lunes|martes|mi[eé]rcoles|jueves|viernes|s[áa]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday|a las|at)\b/gi, ' ')
+    .replace(/\d{4}-\d\d-\d\d|\d+:\d+|\p{P}/gu, ' ').trim();
+  const hasBrief = Boolean(previous?.hasBrief || attachments.length || /https?:\/\//i.test(text) ||
+    (previous ? !bypass && briefText.split(/\s+/).length >= 3 : text.length >= 90));
+  const params = { assignee_id: assignee, client_id: client.id, client_name: client.name,
+    title: title.charAt(0).toUpperCase() + title.slice(1), description, priority, due_at: dueAt, file_ids: attachments };
+  const missing = [];
+  if (!priority) missing.push(en ? 'Priority (urgent, high, normal, or low)' : 'Prioridad (urgente, alta, normal o baja)');
+  if (!dueAt) missing.push(en ? 'Due date (for example, tomorrow or YYYY-MM-DD)' : 'Fecha de entrega (por ejemplo, mañana o AAAA-MM-DD)');
+  if (!hasBrief) missing.push(en ? 'Brief or reference attachment' : 'Detalles del pedido o un archivo de referencia');
+
+  if (!bypass && missing.length) {
+    const heading = en ? 'For the task for @' + assignee + ' (' + client.name + '), I still need:' :
+      'Para la tarea de @' + assignee + ' (' + client.name + ') todavía me falta:';
+    const hint = en ? 'You can also say “create it as-is”.' : 'También podés decir «creala así».';
+    return { reply: [heading, ...missing.map(item => '- ' + item), '', hint].join('\n'), proposal: null,
+      draft: { kind: 'task', params: { ...params, hasBrief } } };
+  }
+  params.priority ||= 'normal';
+  const due = dueAt ? fmtDualShort(dueAt) : en ? 'Not specified' : 'Sin definir';
+  const item = '@' + assignee + ' [' + client.name + '] · ' + params.title + ' · ' + params.priority.toUpperCase() + ' · ' + due;
+  return {
+    reply: en ? 'Review and confirm the task below.' : 'Revisá y confirmá la tarea.',
+    proposal: { action: 'create_activity', summary_en: 'Create task for ' + item, summary_es: 'Crear tarea para ' + item, params },
+  };
+}
+
+function readPrivateMessageIntent(text) {
+  const command = text.match(/^(?:[¿¡]\s*)?(?:(?:hola|swifty|por favor|please)[,:\s]+)*(?:(?:quiero|necesito|i want to|can you|pod[eé]s|puedes)\s+)?(?:mandar(?:le)?|mandale|mand[aá]|enviar(?:le)?|env[ií]ale|env[ií]a|escribir(?:le)?|escr[ií]bile|send|message|text)\b\s*(.*)$/is);
+  if (!command) return null;
+
+  // The first clause names the recipient. Keep the rest as written.
+  const recipient = command[1].match(/^(?:(?:un|el|a|the)\s+)?(?:(?:mensaje|message)(?: privado| private)?\s+)?(?:(?:a|para|to)\s+)?@?(seda|gabriel|giuliano|diego)\b([\s\S]*)$/i);
+  if (!recipient) return { recipientId: '', body: '' };
+  const body = sanitizeText(recipient[2]
+    .replace(/^\s*(?:(?:un |a )?(?:mensaje|message)(?: privado)?\s*)?(?:[:,]\s*|que\s+|saying\s+)?/i, '')
+    .replace(/^[¿?!.]+$/, ''), 3000);
+  return { recipientId: recipient[1].toLowerCase(), body };
+}
+
+function privateMessageProposal(actor, team, recipientId, body, lang, fileIds) {
+  const en = lang === 'en';
+  const recipient = team.find(member => member.id === recipientId && member.id !== actor.id);
+  if (!recipient) return {
+    reply: en ? PRIVATE_RECIPIENT_EN : PRIVATE_RECIPIENT_ES,
+    proposal: null,
+    draft: { kind: 'private', recipientId: '' },
+  };
+  if (!body) return {
+    reply: en ? 'What message should I send to @' + recipientId + '?' : '¿Qué mensaje querés enviarle a @' + recipientId + '?',
+    proposal: null,
+    draft: { kind: 'private', recipientId },
+  };
+  return {
+    reply: en ? 'Review the recipient and message before sending.' : 'Revisá el destinatario y el texto antes de enviarlo.',
+    proposal: {
+      action: 'send_private_chat',
+      summary_en: 'Private message to @' + recipientId + '\n' + body,
+      summary_es: 'Mensaje privado a @' + recipientId + '\n' + body,
+      params: { recipient_id: recipientId, message: body, file_ids: fileIds },
+    },
+  };
+}
+
+function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds = [], readOnly = false) {
   const isEn = lang === 'en';
   const lower = question.toLowerCase();
   const { visibleActivities, team, clients, unreadCount, unreadNotifs = [], recentGeneralChat = [], recentFiles = [] } = contextData;
@@ -296,13 +430,19 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
         : 'Your desk is clear. No open activities right now.'
       : mineOpen.length
       ? [
-          `Tenés ${mineOpen.length} actividad(es) activa(s) o compartida(s) (${unreadCount} notificaciones sin leer):`,
+          `Tenés ${mineOpen.length} ${mineOpen.length === 1 ? 'actividad activa o compartida' : 'actividades activas o compartidas'} (${unreadCount} notificaciones sin leer):`,
           ...mineOpen.map((a) => `- [${a.client_name}] ${a.translated_title || a.title} — ${a.status}${a.waiting_on_id === actor.id ? ' (te esperan a vos)' : ''}`),
           waitingOnMe.length ? `\nPrioridad: ${waitingOnMe.length} esperando tu respuesta.` : '',
         ].filter(Boolean).join('\n')
       : 'Tenés el escritorio al día. No hay actividades pendientes.';
     return { reply, proposal: null };
   }
+
+  if (readOnly) return {
+    reply: isEn ? 'I couldn’t match that question to the workspace. Try asking about tasks, alerts, or General Chat.' :
+      'No pude encontrar esa consulta en el escritorio. Probá preguntarme por tareas, alertas o el Chat General.',
+    proposal: null,
+  };
 
   // 2. Save Client Memory / Rule
   if (/(guardar regla|recordar regla|save rule|remember that|memoria cliente)/i.test(lower)) {
@@ -332,7 +472,11 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
     ) &&
     !/(assign|asign|crea nueva|create task|nueva actividad|new activity)/i.test(lower)
   ) {
-    const target = detectTargetMember(question, actor.id) || (actor.id === 'seda' ? 'diego' : 'seda');
+    const target = detectTargetMember(question, actor.id);
+    if (!target) return {
+      reply: isEn ? 'Which teammate do you want to contact?' : '¿Con qué integrante querés comunicarte?',
+      proposal: null,
+    };
     const strippedContent = question
       .replace(
         /\b(hola|swifty|quiero|necesito|podes|podés|puedes|por favor|mandar|mandarle|mandale|enviar|enviarle|enviale|escribir|escribirle|escribile|un|una|el|la|mensaje|aviso|notificacion|notificación|message|send|to|a|para|seda|gabriel|giuliano|diego)\b/gi,
@@ -444,86 +588,7 @@ function buildLocalIntelligentTurn(actor, question, lang, contextData, fileIds =
     ) ||
     fileIds.length > 0
   ) {
-    const skipGate = /(creala asi|creala así|as[ií] est[aá] bien|create it as[- ]?is|sin mas detalles|sin más detalles|confirmar igual|as-is)/i.test(lower);
-    const hasPriority = /(urgent|urgente|asap|hoy mismo|high|alta|importante|normal|media|medium|low|baja)/i.test(lower);
-    const hasDue = /(tomorrow|mañana|today|hoy|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo|monday|tuesday|wednesday|thursday|friday|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}|esta semana|this week|next week)/i.test(lower);
-    const hasDetails = question.trim().length >= 90 || fileIds.length > 0 || /https?:\/\//i.test(question);
-
-    const assignee = detectTargetMember(question, '') || (actor.role === 'admin' ? 'diego' : actor.id);
-    const client = detectClientFromList(question, clients);
-    const priority = /urgent|urgente|asap|hoy mismo/i.test(lower)
-      ? 'urgent'
-      : /high|alta|importante/i.test(lower)
-      ? 'high'
-      : /low|baja/i.test(lower)
-      ? 'low'
-      : 'normal';
-    const dueAt = /tomorrow|mañana/i.test(lower)
-      ? new Date(Date.now() + 24 * 3600 * 1000).toISOString()
-      : /today|hoy/i.test(lower)
-      ? new Date(Date.now() + 4 * 3600 * 1000).toISOString()
-      : '';
-
-    const missing = [];
-    if (!hasPriority) {
-      missing.push(isEn ? '- Priority / urgency (Urgent, High, Normal, or Low)?' : '- ¿Nivel de urgencia/prioridad (Urgente, Alta, Normal o Baja)?');
-    }
-    if (!hasDue) {
-      missing.push(isEn ? '- Exact due date or time?' : '- ¿Fecha u hora exacta de entrega?');
-    }
-    if (!hasDetails) {
-      missing.push(
-        isEn
-          ? '- Briefing details (copy, dimensions, links, or paste a reference screenshot with Ctrl+V)?'
-          : '- ¿Detalles del pedido (copy, medidas, referencias, enlaces o captura pegada con Ctrl+V)?'
-      );
-    }
-
-    if (!skipGate && missing.length > 0) {
-      const reply = isEn
-        ? [
-            `Got it! Before I assign this to @${assignee} (${client.name}), could you confirm:`,
-            ...missing,
-            '',
-            `(Or reply "create it as-is" if you want me to send the confirmation card right away.)`,
-          ].join('\n')
-        : [
-            `¡Entendido! Antes de asignarle esta tarea a @${assignee} (${client.name}), confirmame:`,
-            ...missing,
-            '',
-            `(También podés responder "creala así" si querés que genere la tarjeta de confirmación ya mismo.)`,
-          ].join('\n');
-      return { reply, proposal: null };
-    }
-
-    const cleanTitle = sanitizeText(
-      question
-        .replace(/^(seda|swifty)?[,:\s]*(please\s+)?(assign|create|asignar|asignale a|crea una tarea para)\s+(@?\w+\s+)?(to\s+|para\s+|que\s+)?/i, '')
-        .slice(0, 140) || question.slice(0, 140),
-      160
-    );
-
-    const dueLabel = dueAt ? fmtDualShort(dueAt) : isEn ? 'Not specified' : 'Sin definir';
-    return {
-      reply: isEn
-        ? `Ready! I drafted this activity for @${assignee} under ${client.name} (${priority.toUpperCase()} priority, due: ${dueLabel}). Review and confirm below:`
-        : `¡Listo! Preparé la actividad para @${assignee} en ${client.name} (prioridad ${priority.toUpperCase()}, entrega: ${dueLabel}). Revisá y confirmá abajo:`,
-      proposal: {
-        action: 'create_activity',
-        summary_en: `Create activity for @${assignee} [${client.name}]: "${cleanTitle}" | Priority: ${priority.toUpperCase()} | Due: ${dueLabel}`,
-        summary_es: `Crear actividad para @${assignee} [${client.name}]: "${cleanTitle}" | Prioridad: ${priority.toUpperCase()} | Entrega: ${dueLabel}`,
-        params: {
-          assignee_id: assignee,
-          client_id: client.id,
-          client_name: client.name,
-          title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
-          description: question,
-          priority,
-          due_at: dueAt,
-          file_ids: fileIds,
-        },
-      },
-    };
+    return taskIntake(actor, question, lang, clients, fileIds);
   }
 
   // Helpful conversational fallback
@@ -562,8 +627,8 @@ export async function runAgentTurn(db, env, actor, promptText, uiLang = '', file
     db.prepare('SELECT client_name, category, fact FROM client_memories ORDER BY updated_at DESC LIMIT 20').all(),
     db.prepare("SELECT id, title_en, title_es, created_at FROM notifications WHERE recipient_id = ? AND read_at = '' ORDER BY created_at DESC LIMIT 20").bind(actor.id).all(),
     db
-      .prepare('SELECT role, body FROM agent_chat_messages WHERE member_id = ? AND archived = 0 ORDER BY created_at DESC LIMIT 10')
-      .bind(actor.id)
+      .prepare('SELECT id, role, body, proposal_json FROM agent_chat_messages WHERE member_id = ? AND archived = 0 AND id <> ? ORDER BY created_at DESC, rowid DESC LIMIT 10')
+      .bind(actor.id, userMsgId)
       .all(),
     db.prepare("SELECT author_name, channel, body, body_en, body_es FROM general_chat_messages WHERE channel IN ('general', 'announcements', 'ideas') ORDER BY created_at DESC LIMIT 8").all().catch(() => ({ results: [] })),
     db.prepare('SELECT id, activity_id, filename, category, uploader_name FROM files ORDER BY created_at DESC LIMIT 15').all().catch(() => ({ results: [] })),
@@ -572,18 +637,66 @@ export async function runAgentTurn(db, env, actor, promptText, uiLang = '', file
   const visibleActivities = (allActs || []).filter((a) => canMemberAccessActivity(actor, a));
   const visibleIds = new Set(visibleActivities.map((a) => a.id));
   const recentFiles = (recentFilesRaw || []).filter(
-    (f) => f.activity_id === 'general_chat' || visibleIds.has(f.activity_id) || actor.role === 'admin'
+    (f) => f.activity_id === 'general_chat' || visibleIds.has(f.activity_id)
   );
   const unreadCount = (unreadNotifs || []).length;
 
+  const localContext = {
+    visibleActivities, team: team || [], clients: clients || [], unreadCount, unreadNotifs: unreadNotifs || [],
+    recentGeneralChat: (recentGeneralChat || []).slice().reverse(), recentFiles,
+  };
   let aiReply = '';
   let proposalObj = null;
+  let draft = null;
 
   const apiKey = env?.OPENAI_API_KEY ? String(env.OPENAI_API_KEY).trim() : '';
   const modelName = (env?.OPENAI_MODEL ? String(env.OPENAI_MODEL).trim() : '') || 'gpt-4o-mini';
   const replyLang = detectTextLanguage(cleanPrompt, lang);
   const nameOf = (id) => (team || []).find((t) => t.id === id)?.full_name || id || 'none';
-  if (apiKey) {
+  const lastReply = recentChat?.[0];
+  const savedDraft = lastReply?.role === 'assistant' ? safeJsonParse(lastReply.proposal_json, null)?.draft : null;
+  let activeDraft = savedDraft?.expires_at > Date.now() ? savedDraft : null;
+  // Older conversations might have an open prompt saved before draft data was introduced.
+  if (!savedDraft && lastReply?.role === 'assistant' && !lastReply.proposal_json) {
+    const waitingFor = lastReply.body.match(/^(?:What message should I send to |¿Qué mensaje querés enviarle a )@(seda|gabriel|giuliano|diego)\?$/i);
+    if (waitingFor || [PRIVATE_RECIPIENT_EN, PRIVATE_RECIPIENT_ES].includes(lastReply.body)) {
+      activeDraft = { kind: 'private', recipientId: waitingFor?.[1].toLowerCase() || '' };
+    } else if (/^(?:Got it! Before I assign this |¡Entendido! Antes de asignarle esta tarea )/.test(lastReply.body) &&
+      recentChat[1]?.role === 'user') {
+      activeDraft = taskIntake(actor, recentChat[1].body, replyLang, localContext.clients, []).draft;
+    }
+  }
+
+  function useTurn(turn) {
+    aiReply = turn.reply;
+    proposalObj = turn.proposal;
+    draft = turn.draft || null;
+  }
+
+  const privateIntent = readPrivateMessageIntent(cleanPrompt);
+  const explicitText = cleanPrompt.match(PRIVATE_TEXT)?.[1];
+  if (activeDraft && CANCEL_DRAFT.test(cleanPrompt)) {
+    useTurn({ reply: replyLang === 'en' ? 'Draft discarded.' : 'Borrador descartado.', proposal: null });
+  } else if (activeDraft?.kind === 'private' && explicitText && activeDraft.recipientId) {
+    useTurn(privateMessageProposal(actor, localContext.team, activeDraft.recipientId, explicitText, replyLang, fileIds));
+  } else if (activeDraft && isQuestion(cleanPrompt) && !privateIntent && !TASK_COMMAND.test(cleanPrompt)) {
+    const turn = buildLocalIntelligentTurn(actor, cleanPrompt, replyLang, localContext, [], true);
+    const reminder = activeDraft.kind === 'private'
+      ? (replyLang === 'en' ? 'Your private message draft is still open. Use “Message: …” to enter the text.' :
+        'El borrador del mensaje sigue abierto. Escribí «Mensaje: …» para indicar el texto.')
+      : (replyLang === 'en' ? 'The task is still a draft. You can send the missing details when ready.' :
+        'La tarea sigue en borrador. Podés retomar los datos pendientes.');
+    useTurn({ ...turn, reply: turn.reply + '\n\n' + reminder, draft: activeDraft });
+  } else if (activeDraft?.kind === 'task' && !privateIntent && (TASK_SKIP.test(cleanPrompt) || !TASK_COMMAND.test(cleanPrompt))) {
+    useTurn(taskIntake(actor, cleanPrompt, replyLang, localContext.clients, fileIds, activeDraft.params));
+  } else if (activeDraft?.kind === 'private' && !privateIntent && !TASK_COMMAND.test(cleanPrompt)) {
+    const named = cleanPrompt.match(/^(?:(?:a|para|to)\s+)?@?(seda|gabriel|giuliano|diego)[.!]?$/i);
+    const recipient = activeDraft.recipientId || named?.[1].toLowerCase();
+    const body = activeDraft.recipientId ? cleanPrompt : '';
+    useTurn(privateMessageProposal(actor, localContext.team, recipient, body, replyLang, fileIds));
+  }
+
+  if (!aiReply && apiKey) {
     const nowDual = fmtDualShort(now);
     const systemPrompt = `You are "${replyLang === 'en' ? actor.agent_name_en : actor.agent_name_es}", a smart, natural, ChatGPT-like AI assistant built into Swift Command Desk for ${actor.full_name} (${actor.role === 'admin' ? 'Owner & Director of Swift Ad Solutions — full 360 agency visibility' : actor.title_en + ' — sees their own and shared tasks and can coordinate with teammates'}).
 Current date/time: ${nowDual} (UTC: ${now}).
@@ -759,7 +872,6 @@ ACTION GUIDELINES:
     const historyMsgs = (recentChat || [])
       .slice()
       .reverse()
-      .slice(0, -1)
       .map((m) => ({ role: m.role, content: m.body }));
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -776,6 +888,7 @@ ACTION GUIDELINES:
             max_tokens: 900,
             tools,
             tool_choice: 'auto',
+            parallel_tool_calls: false,
             messages: [
               { role: 'system', content: systemPrompt },
               ...historyMsgs,
@@ -789,7 +902,7 @@ ACTION GUIDELINES:
           const data = await res.json();
           const msg = data?.choices?.[0]?.message;
           const tc = msg?.tool_calls?.[0];
-          if (tc?.function?.name) {
+          if (tc?.function?.name && tools.some(tool => tool.function.name === tc.function.name)) {
             const args = safeJsonParse(tc.function.arguments, {});
             const { summary_en, summary_es, ...restParams } = args || {};
             proposalObj = {
@@ -798,6 +911,11 @@ ACTION GUIDELINES:
               summary_es: summary_es || `Ejecutar ${tc.function.name}`,
               params: { ...restParams, file_ids: fileIds },
             };
+            if (proposalObj.action === 'send_private_chat') {
+              const validated = privateMessageProposal(actor, team, restParams.recipient_id, sanitizeText(restParams.message, 3000), replyLang, fileIds);
+              useTurn(validated);
+              break;
+            }
             aiReply =
               sanitizeText(msg?.content || '', 2500) ||
               (replyLang === 'en'
@@ -817,23 +935,13 @@ ACTION GUIDELINES:
   }
 
   if (!aiReply) {
-    const localTurn = buildLocalIntelligentTurn(
-      actor,
-      cleanPrompt,
-      lang,
-      {
-        visibleActivities,
-        team: team || [],
-        clients: clients || [],
-        unreadCount,
-        unreadNotifs: unreadNotifs || [],
-        recentGeneralChat: (recentGeneralChat || []).slice().reverse(),
-        recentFiles,
-      },
-      fileIds
-    );
-    aiReply = localTurn.reply;
-    proposalObj = localTurn.proposal;
+    if (privateIntent) {
+      useTurn(privateMessageProposal(actor, localContext.team, privateIntent.recipientId, privateIntent.body, replyLang, fileIds));
+    } else if (TASK_COMMAND.test(cleanPrompt)) {
+      useTurn(taskIntake(actor, cleanPrompt, replyLang, localContext.clients, fileIds));
+    } else {
+      useTurn(buildLocalIntelligentTurn(actor, cleanPrompt, lang, localContext, fileIds, isQuestion(cleanPrompt)));
+    }
   }
 
   const storedProposal = proposalObj
@@ -851,7 +959,9 @@ ACTION GUIDELINES:
     .prepare(
       'INSERT INTO agent_chat_messages (id, member_id, role, body, proposal_json, archived, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
     )
-    .bind(botMsgId, actor.id, 'assistant', aiReply, storedProposal ? JSON.stringify(storedProposal) : '', botNow)
+    .bind(botMsgId, actor.id, 'assistant', aiReply,
+      storedProposal ? JSON.stringify(storedProposal)
+        : draft ? JSON.stringify({ draft: { ...draft, expires_at: Date.now() + 20 * 60 * 1000 } }) : '', botNow)
     .run();
 
   return {
@@ -877,7 +987,8 @@ export async function decideAgentProposal(db, env, requestUrl, actor, messageId,
   if (!row || !row.proposal_json) throw new Error('Proposal not found.');
 
   const proposal = safeJsonParse(row.proposal_json, null);
-  if (!proposal || proposal.actor_id !== actor.id) throw new Error('Unauthorized proposal.');
+  if (!proposal?.action || proposal.actor_id !== actor.id) throw new Error('Unauthorized proposal.');
+  if (proposal.state === 'processing') throw new Error('This proposal is already being handled.');
   if (proposal.state !== 'pending') {
     return { ok: true, state: proposal.state, result: null };
   }
@@ -885,160 +996,135 @@ export async function decideAgentProposal(db, env, requestUrl, actor, messageId,
     throw new Error('Proposal expired. Please ask your agent again.');
   }
 
-  let executionResult = null;
+  const claimedJson = JSON.stringify({ ...proposal, state: 'processing' });
+  const claim = await db
+    .prepare('UPDATE agent_chat_messages SET proposal_json = ? WHERE id = ? AND member_id = ? AND archived = 0 AND proposal_json = ?')
+    .bind(claimedJson, messageId, actor.id, row.proposal_json)
+    .run();
+  if (!claim.meta.changes) throw new Error('This proposal is already being handled. Refresh to see its status.');
 
-  if (decision === 'confirm') {
-    const p = proposal.params || {};
-    if (proposal.action === 'create_activity') {
-      executionResult = await createActivityRecord(db, env, requestUrl, actor, p);
-    } else if (proposal.action === 'update_status') {
-      const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
-      if (!actRow || !canMemberAccessActivity(actor, actRow)) {
-        throw new Error('Activity unavailable or outside your workspace permissions.');
-      }
-      const nextStatus = sanitizeEnum(p.status, VALID_STATUSES, 'done');
-      if (nextStatus === 'in_review') {
+  let executionResult = null;
+  try {
+    if (decision === 'confirm') {
+      const p = proposal.params || {};
+      if (proposal.action === 'create_activity') {
+        executionResult = await createActivityRecord(db, env, requestUrl, actor, p);
+      } else if (proposal.action === 'update_status') {
+        const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
+        if (!actRow || !canMemberAccessActivity(actor, actRow)) {
+          throw new Error('Activity unavailable or outside your workspace permissions.');
+        }
+        if (!VALID_STATUSES.includes(p.status)) throw new Error('Unknown activity status.');
+        const nextStatus = p.status;
+        if (nextStatus === 'in_review') {
+          executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
+            kind: 'review',
+            body: p.note || 'Ready for review.',
+            file_ids: p.file_ids || [],
+          });
+        } else if (actor.role === 'admin' && actRow.status === 'in_review' && nextStatus === 'done') {
+          executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
+            kind: 'approval',
+            decision: 'approve',
+            body: p.note || 'Approved by Seda.',
+          });
+        } else {
+          const now = new Date().toISOString();
+          await db
+            .prepare('UPDATE activities SET status = ?, completed_at = ?, waiting_on_id = ?, updated_at = ? WHERE id = ?')
+            .bind(nextStatus, nextStatus === 'done' ? now : actRow.completed_at, '', now, actRow.id)
+            .run();
+          if (actor.id !== 'seda' && nextStatus === 'done') {
+            await createNotificationAndDeliver(db, env, requestUrl, {
+              recipientId: 'seda',
+              senderId: actor.id,
+              senderName: actor.full_name,
+              activity: actRow,
+              kind: 'status_change',
+              priority: 'normal',
+              titleEn: `${actor.full_name} completed "${actRow.title}"`,
+              titleEs: `${actor.full_name} marcó como terminada "${actRow.title}"`,
+              bodyEn: `[${actRow.client_name}] ${actRow.title}`,
+              bodyEs: `[${actRow.client_name}] ${actRow.title}`,
+            });
+          }
+          executionResult = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(actRow.id).first();
+        }
+      } else if (proposal.action === 'send_consultation') {
+        const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
+        if (!actRow || !canMemberAccessActivity(actor, actRow)) {
+          throw new Error('Activity unavailable or outside your workspace permissions.');
+        }
         executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
-          kind: 'review',
-          body: p.note || 'Ready for review.',
+          kind: 'consult',
+          target_member_id: p.target_member_id,
+          body: p.body || 'Consultation request',
           file_ids: p.file_ids || [],
         });
-      } else if (actor.role === 'admin' && actRow.status === 'in_review' && nextStatus === 'done') {
-        executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
-          kind: 'approval',
-          decision: 'approve',
-          body: p.note || 'Approved by Seda.',
-        });
-      } else {
-        const now = new Date().toISOString();
-        await db
-          .prepare('UPDATE activities SET status = ?, completed_at = ?, waiting_on_id = ?, updated_at = ? WHERE id = ?')
-          .bind(nextStatus, nextStatus === 'done' ? now : actRow.completed_at, '', now, actRow.id)
-          .run();
-        if (actor.id !== 'seda' && nextStatus === 'done') {
-          await createNotificationAndDeliver(db, env, requestUrl, {
-            recipientId: 'seda',
-            senderId: actor.id,
-            senderName: actor.full_name,
-            activity: actRow,
-            kind: 'status_change',
-            priority: 'normal',
-            titleEn: `${actor.full_name} completed "${actRow.title}"`,
-            titleEs: `${actor.full_name} marcó como terminada "${actRow.title}"`,
-            bodyEn: `[${actRow.client_name}] ${actRow.title}`,
-            bodyEs: `[${actRow.client_name}] ${actRow.title}`,
-          });
+      } else if (proposal.action === 'handoff_activity') {
+        const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
+        if (!actRow || !canMemberAccessActivity(actor, actRow)) {
+          throw new Error('Activity unavailable or outside your workspace permissions.');
         }
-        executionResult = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(actRow.id).first();
-      }
-    } else if (proposal.action === 'send_consultation') {
-      const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
-      if (!actRow || !canMemberAccessActivity(actor, actRow)) {
-        throw new Error('Activity unavailable or outside your workspace permissions.');
-      }
-      executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
-        kind: 'consult',
-        target_member_id: p.target_member_id,
-        body: p.body || 'Consultation request',
-        file_ids: p.file_ids || [],
-      });
-    } else if (proposal.action === 'handoff_activity') {
-      const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(String(p.activity_id || '')).first();
-      if (!actRow || !canMemberAccessActivity(actor, actRow)) {
-        throw new Error('Activity unavailable or outside your workspace permissions.');
-      }
-      executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
-        kind: 'handoff',
-        target_member_id: p.target_member_id,
-        body: p.body || 'Handing off deliverables',
-        file_ids: p.file_ids || [],
-      });
-    } else if (proposal.action === 'send_private_chat') {
-      const recipientId = TEAM_IDS.includes(p.recipient_id) && p.recipient_id !== actor.id ? p.recipient_id : 'seda';
-      const msgText = sanitizeText(p.message || '', 3000);
-      const dmChannel = makeDmChannelId(actor.id, recipientId);
-      const now = new Date().toISOString();
-      const msgId = generateId('gmsg', 8);
-      const bilingual = await translateBilingualPair(env, msgText, actor.default_lang);
-      await db.batch([
-        db
+        executionResult = await addMessageOrActionToActivity(db, env, requestUrl, actor, actRow, {
+          kind: 'handoff',
+          target_member_id: p.target_member_id,
+          body: p.body || 'Handing off deliverables',
+          file_ids: p.file_ids || [],
+        });
+      } else if (proposal.action === 'send_private_chat') {
+        const recipientId = p.recipient_id;
+        const channel = makeDmChannelId(actor.id, recipientId);
+        const body = sanitizeText(p.message, 3000);
+        if (!channel || !body) throw new Error('A valid recipient and message are required.');
+        const message = await postChatMessage(db, env, requestUrl, actor, {
+          channel, body, fileIds: p.file_ids || [],
+        });
+        executionResult = { message_id: message.id, channel, recipient_id: recipientId };
+      } else if (proposal.action === 'direct_ping') {
+        const recipientId = p.recipient_id;
+        if (!TEAM_IDS.includes(recipientId) || recipientId === actor.id) throw new Error('Invalid alert recipient.');
+        const msg = sanitizeText(p.message || '', 800);
+        const prio = sanitizeEnum(p.priority, VALID_PRIORITIES, 'high');
+        const notifId = await createNotificationAndDeliver(db, env, requestUrl, {
+          recipientId,
+          senderId: actor.id,
+          senderName: actor.full_name,
+          kind: 'direct_ping',
+          priority: prio,
+          titleEn: `Direct message from ${actor.full_name}`,
+          titleEs: `Aviso directo de ${actor.full_name}`,
+          bodyEn: msg,
+          bodyEs: msg,
+        });
+        executionResult = { notification_id: notifId, recipient_id: recipientId };
+      } else if (proposal.action === 'save_client_memory') {
+        const now = new Date().toISOString();
+        const memId = generateId('mem', 7);
+        await db
           .prepare(
-            `INSERT INTO general_chat_messages
-             (id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`
+            'INSERT INTO client_memories (id, client_id, client_name, author_id, category, fact, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
-            msgId,
-            dmChannel,
+            memId,
+            sanitizeText(p.client_id || 'cli_swift', 60),
+            sanitizeText(p.client_name || 'Swift Ad Solutions', 120),
             actor.id,
-            actor.full_name,
-            actor.role,
-            actor.avatar_color,
-            bilingual.source_lang,
-            msgText,
-            bilingual.body_en,
-            bilingual.body_es,
-            JSON.stringify([recipientId]),
-            JSON.stringify(p.file_ids || []),
+            'rule',
+            sanitizeText(p.fact || '', 500),
+            now,
             now
-          ),
-        db
-          .prepare(
-            `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
           )
-          .bind(dmChannel, actor.id, now, now),
-      ]);
-      await createNotificationAndDeliver(db, env, requestUrl, {
-        recipientId,
-        senderId: actor.id,
-        senderName: actor.full_name,
-        kind: 'direct_ping',
-        priority: 'high',
-        titleEn: `Private message from ${actor.full_name}`,
-        titleEs: `Mensaje privado de ${actor.full_name}`,
-        bodyEn: bilingual.body_en.slice(0, 280),
-        bodyEs: bilingual.body_es.slice(0, 280),
-        sendEmail: true,
-      });
-      executionResult = { message_id: msgId, channel: dmChannel, recipient_id: recipientId };
-    } else if (proposal.action === 'direct_ping') {
-      const recipientId = TEAM_IDS.includes(p.recipient_id) ? p.recipient_id : 'seda';
-      const msg = sanitizeText(p.message || '', 800);
-      const prio = sanitizeEnum(p.priority, VALID_PRIORITIES, 'high');
-      const notifId = await createNotificationAndDeliver(db, env, requestUrl, {
-        recipientId,
-        senderId: actor.id,
-        senderName: actor.full_name,
-        kind: 'direct_ping',
-        priority: prio,
-        titleEn: `Direct message from ${actor.full_name}`,
-        titleEs: `Aviso directo de ${actor.full_name}`,
-        bodyEn: msg,
-        bodyEs: msg,
-      });
-      executionResult = { notification_id: notifId, recipient_id: recipientId };
-    } else if (proposal.action === 'save_client_memory') {
-      const now = new Date().toISOString();
-      const memId = generateId('mem', 7);
-      await db
-        .prepare(
-          'INSERT INTO client_memories (id, client_id, client_name, author_id, category, fact, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .bind(
-          memId,
-          sanitizeText(p.client_id || 'cli_swift', 60),
-          sanitizeText(p.client_name || 'Swift Ad Solutions', 120),
-          actor.id,
-          'rule',
-          sanitizeText(p.fact || '', 500),
-          now,
-          now
-        )
-        .run();
-      executionResult = { memory_id: memId };
+          .run();
+        executionResult = { memory_id: memId };
+      } else {
+        throw new Error('Unsupported action.');
+      }
     }
+  } catch (error) {
+    await db.prepare('UPDATE agent_chat_messages SET proposal_json = ? WHERE id = ? AND proposal_json = ?')
+      .bind(row.proposal_json, messageId, claimedJson).run();
+    throw error;
   }
 
   proposal.state = decision === 'confirm' ? 'confirmed' : 'cancelled';

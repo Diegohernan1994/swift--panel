@@ -18,6 +18,8 @@ import {
   extractSmartLinks,
   getDmParticipants,
   hydrateActivity,
+  makeDmChannelId,
+  postChatMessage,
   safeJsonParse,
   TEAM_IDS,
   VALID_CHAT_CHANNELS,
@@ -258,6 +260,14 @@ export async function onRequest(context) {
       .run()
       .catch(() => {});
 
+    const privateChannels = TEAM_IDS.filter(id => id !== session.id).map(id => makeDmChannelId(session.id, id));
+    await db.prepare(`INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
+      SELECT DISTINCT channel, ?, ?, '' FROM general_chat_messages
+      WHERE channel IN (${privateChannels.map(() => '?').join(', ')}) AND author_id <> ?
+      ON CONFLICT(channel, member_id) DO UPDATE SET
+        last_delivered_at = MAX(dm_chat_reads.last_delivered_at, excluded.last_delivered_at)`)
+      .bind(session.id, nowIso, ...privateChannels, session.id).run();
+
     const [
       { results: teamRows },
       { results: clientRows },
@@ -292,14 +302,16 @@ export async function onRequest(context) {
         .bind(session.id)
         .all(),
       db
-        .prepare('SELECT * FROM agent_chat_messages WHERE member_id = ? AND archived = 0 ORDER BY created_at ASC LIMIT 80')
+        .prepare('SELECT * FROM (SELECT rowid AS seq, * FROM agent_chat_messages WHERE member_id = ? AND archived = 0 ORDER BY created_at DESC, rowid DESC LIMIT 80) ORDER BY created_at ASC, seq ASC')
         .bind(session.id)
         .all(),
       getOrCreateVapidKeys(db),
       session.role === 'admin' || localSwitchEnabled
         ? db.prepare('SELECT * FROM email_outbox ORDER BY created_at DESC LIMIT 35').all()
         : Promise.resolve({ results: [] }),
-      db.prepare('SELECT * FROM general_chat_messages ORDER BY created_at ASC LIMIT 300').all(),
+      db.prepare(`SELECT * FROM (SELECT rowid AS seq, * FROM general_chat_messages
+        WHERE channel IN ('general', 'announcements', 'ideas') OR (channel LIKE 'dm_%' AND instr('_' || channel || '_', '_' || ? || '_') > 0)
+        ORDER BY created_at DESC, rowid DESC LIMIT 300) ORDER BY created_at ASC, seq ASC`).bind(session.id).all(),
       db.prepare('SELECT * FROM general_chat_reads').all(),
       db.prepare('SELECT * FROM dm_chat_reads').all().catch(() => ({ results: [] })),
     ]);
@@ -347,14 +359,17 @@ export async function onRequest(context) {
       read_formatted: n.read_at ? formatDualTime(n.read_at) : null,
     }));
 
-    const agentMessages = (chatRows || []).map((m) => ({
-      id: m.id,
-      role: m.role,
-      body: m.body,
-      proposal: m.proposal_json ? safeJsonParse(m.proposal_json, null) : null,
-      created_at: m.created_at,
-      created_formatted: formatDualTime(m.created_at),
-    }));
+    const agentMessages = (chatRows || []).map((m) => {
+      const stored = safeJsonParse(m.proposal_json, null);
+      return {
+        id: m.id,
+        role: m.role,
+        body: m.body,
+        proposal: stored?.action ? stored : null,
+        created_at: m.created_at,
+        created_formatted: formatDualTime(m.created_at),
+      };
+    });
 
     const filesById = new Map();
     for (const f of fileRows || []) {
@@ -493,6 +508,7 @@ export async function onRequest(context) {
     return jsonResponse(request, 200, {
       ok: true,
       csrfToken: session.csrf_token,
+      pushDeliveryEnabled: env?.DISABLE_OUTBOUND_PUSH !== '1',
       localSwitchEnabled,
       openAiConfigured: Boolean(env?.OPENAI_API_KEY && String(env.OPENAI_API_KEY).trim()),
       resendConfigured: Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim()),
@@ -604,138 +620,29 @@ export async function onRequest(context) {
     if (dmPair && !dmPair.includes(session.id)) {
       return jsonResponse(request, 403, { ok: false, error: 'You are not a participant of this private chat.' });
     }
+    if (rawChannel.startsWith('dm_') && !dmPair) {
+      return jsonResponse(request, 400, { ok: false, error: 'Invalid private chat channel.' });
+    }
     const channel = dmPair ? rawChannel : sanitizeEnum(rawChannel, VALID_CHAT_CHANNELS, 'general');
 
-    const bilingual = body
-      ? await translateBilingualPair(env, body, session.default_lang)
-      : { source_lang: session.default_lang, body_en: '[Attachment]', body_es: '[Archivo adjunto]' };
-
-    const rawLower = body.toLowerCase();
-    const isAllMention = !dmPair && /(?:^|\s)(@all|@todos|@equipo|@team)\b/i.test(rawLower);
-    const mentions = dmPair
-      ? [dmPair.find((id) => id !== session.id)]
-      : isAllMention
-      ? TEAM_IDS.filter((id) => id !== session.id)
-      : extractMentions(body).filter((id) => id !== session.id);
-
-    const links = extractSmartLinks(body, parsed.data.links || []);
-    const msgId = generateId('gmsg', 8);
-
-    await db.batch([
-      db
-        .prepare(
-          `INSERT INTO general_chat_messages
-           (id, channel, author_id, author_name, author_role, author_color, source_lang, body, body_en, body_es, mentions_json, links_json, file_ids_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          msgId,
-          channel,
-          session.id,
-          session.full_name,
-          session.role,
-          session.avatar_color,
-          bilingual.source_lang,
-          body || (session.default_lang === 'en' ? 'Shared attachment' : 'Compartió archivo adjunto'),
-          bilingual.body_en,
-          bilingual.body_es,
-          JSON.stringify(mentions),
-          JSON.stringify(links),
-          JSON.stringify(fileIds),
-          nowIso
-        ),
-      dmPair
-        ? db
-            .prepare(
-              `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
-               VALUES (?, ?, ?, ?)
-               ON CONFLICT(channel, member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
-            )
-            .bind(channel, session.id, nowIso, nowIso)
-        : db
-            .prepare(
-              `INSERT INTO general_chat_reads (member_id, last_delivered_at, last_read_at)
-               VALUES (?, ?, ?)
-               ON CONFLICT(member_id) DO UPDATE SET last_delivered_at = excluded.last_delivered_at, last_read_at = excluded.last_read_at`
-            )
-            .bind(session.id, nowIso, nowIso),
-    ]);
-
-    for (const fid of fileIds) {
-      await db
-        .prepare('UPDATE files SET activity_id = ?, message_id = ? WHERE id = ?')
-        .bind(dmPair ? channel : 'general_chat', msgId, fid)
-        .run()
-        .catch(() => {});
-    }
-
-    // WhatsApp-style: notify all other teammates on every General Chat message (Push + In-App always; Email on DMs, #announcements, or @mentions)
-    const recipients = dmPair
-      ? new Set(mentions)
-      : new Set(TEAM_IDS.filter((id) => id !== session.id));
-    for (const recId of recipients) {
-      const isDirectMention = mentions.includes(recId);
-      const shouldEmail = Boolean(dmPair || channel === 'announcements' || isDirectMention);
-      await createNotificationAndDeliver(db, env, request.url, {
-        recipientId: recId,
-        senderId: session.id,
-        senderName: session.full_name,
-        kind: dmPair ? 'direct_ping' : channel === 'announcements' ? 'direct_ping' : 'mention',
-        priority: dmPair ? 'high' : channel === 'announcements' ? 'high' : 'normal',
-        titleEn: dmPair
-          ? `Private message from ${session.full_name}`
-          : channel === 'announcements'
-          ? `New Agency Announcement from ${session.full_name} (#announcements)`
-          : isDirectMention
-          ? `${session.full_name} mentioned you in General Chat (#${channel})`
-          : `${session.full_name} in General Chat (#${channel})`,
-        titleEs: dmPair
-          ? `Mensaje privado de ${session.full_name}`
-          : channel === 'announcements'
-          ? `Nuevo anuncio de agencia de ${session.full_name} (#announcements)`
-          : isDirectMention
-          ? `${session.full_name} te mencionó en el Chat General (#${channel})`
-          : `${session.full_name} en Chat General (#${channel})`,
-        bodyEn: bilingual.body_en.slice(0, 280),
-        bodyEs: bilingual.body_es.slice(0, 280),
-        sendEmail: shouldEmail,
+    try {
+      const message = await postChatMessage(db, env, request.url, session, {
+        channel, body, fileIds, extraLinks: parsed.data.links || [],
       });
+      return jsonResponse(request, 201, { ok: true, message });
+    } catch (err) {
+      return jsonResponse(request, 400, { ok: false, error: String(err?.message || err) });
     }
-
-    return jsonResponse(request, 201, {
-      ok: true,
-      message: {
-        id: msgId,
-        channel,
-        author_id: session.id,
-        author_name: session.full_name,
-        author_role: session.role,
-        author_color: session.avatar_color,
-        source_lang: bilingual.source_lang,
-        body,
-        body_en: bilingual.body_en,
-        body_es: bilingual.body_es,
-        mentions,
-        links,
-        receipts: {
-          status: 'sent',
-          read_by: [],
-          delivered_to: [],
-          pending_for: dmPair
-            ? [dmPair.find((id) => id !== session.id)].map((id) => ({ member_id: id }))
-            : TEAM_IDS.filter((id) => id !== session.id).map((id) => ({ member_id: id })),
-        },
-        created_at: nowIso,
-        created_formatted: formatDualTime(nowIso),
-      },
-    });
   }
 
   if (group === 'chat' && sub1 === 'read' && method === 'POST') {
     const parsed = await readJsonBody(request, 8192).catch(() => ({ data: {} }));
     const ch = String(parsed.data?.channel || '').trim().toLowerCase();
     const dmPair = getDmParticipants(ch);
-    if (dmPair && dmPair.includes(session.id)) {
+    if (ch.startsWith('dm_') && (!dmPair || !dmPair.includes(session.id))) {
+      return jsonResponse(request, 403, { ok: false, error: 'Private chat unavailable.' });
+    }
+    if (dmPair) {
       await db
         .prepare(
           `INSERT INTO dm_chat_reads (channel, member_id, last_delivered_at, last_read_at)
@@ -1318,7 +1225,7 @@ export async function onRequest(context) {
       }
     } else if (fRow.activity_id) {
       const actRow = await db.prepare('SELECT * FROM activities WHERE id = ?').bind(fRow.activity_id).first();
-      if (actRow && !canMemberAccessActivity(session, actRow)) {
+      if (!actRow || !canMemberAccessActivity(session, actRow)) {
         return new Response('Forbidden', { status: 403, headers: buildSecurityHeaders(request) });
       }
     } else if (session.role !== 'admin' && fRow.uploader_id !== session.id) {
@@ -1355,6 +1262,13 @@ export async function onRequest(context) {
   }
 
   // ── PWA WEB PUSH SUBSCRIPTION ──────────────────────────────────────────────
+  if (group === 'push' && sub1 === 'unsubscribe' && method === 'POST') {
+    const parsed = await readJsonBody(request, 16384);
+    if (parsed.error) return jsonResponse(request, parsed.status, { ok: false, error: parsed.error });
+    await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND member_id = ?')
+      .bind(sanitizeText(parsed.data.endpoint, 1000), session.id).run();
+    return jsonResponse(request, 200, { ok: true });
+  }
   if (group === 'push' && sub1 === 'subscribe' && method === 'POST') {
     const parsed = await readJsonBody(request, 16384);
     if (parsed.error) return jsonResponse(request, parsed.status, { ok: false, error: parsed.error });
